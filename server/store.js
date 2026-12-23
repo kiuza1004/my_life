@@ -28,6 +28,7 @@ export const createEmptyData = () => {
     weightGoal: {
       targetWeight: null,
       heightCm: null,
+      unit: 'kg',
     },
     deletedIds: {},
     aiLogs: [],
@@ -127,6 +128,7 @@ export const normalizeData = (raw) => {
       raw.weightGoal?.heightCm != null && raw.weightGoal.heightCm !== ''
         ? Number(raw.weightGoal.heightCm)
         : null,
+    unit: raw.weightGoal?.unit === 'lb' ? 'lb' : 'kg',
   };
 
   // Prune tombstones older than 30 days
@@ -295,6 +297,7 @@ export const mergeDatasets = (localRaw, remoteRaw) => {
   const weightGoal = {
     targetWeight: primaryGoal.targetWeight ?? fallbackGoal.targetWeight ?? null,
     heightCm: primaryGoal.heightCm ?? fallbackGoal.heightCm ?? null,
+    unit: primaryGoal.unit || fallbackGoal.unit || 'kg',
   };
 
   // Merge AI logs by id, newest first
@@ -505,6 +508,9 @@ export const updateWeightGoalRecord = (goal, actor = 'user') => {
     heightCm: goal.heightCm !== undefined
       ? (goal.heightCm === null || goal.heightCm === '' ? null : Number(goal.heightCm))
       : data.weightGoal.heightCm,
+    unit: goal.unit !== undefined
+      ? (goal.unit === 'lb' ? 'lb' : 'kg')
+      : (data.weightGoal.unit || 'kg'),
   };
   if (actor !== 'user') {
     appendAiLog(data, actor, 'update_weight_goal', `목표 체중 ${data.weightGoal.targetWeight ?? '-'}kg, 키 ${data.weightGoal.heightCm ?? '-'}cm`);

@@ -16,7 +16,7 @@ export const createEmptyData = () => {
     anniversaries: [],
     memos: [],
     weights: [],
-    weightGoal: { targetWeight: null, heightCm: null },
+    weightGoal: { targetWeight: null, heightCm: null, unit: 'kg' },
     deletedIds: {},
     aiLogs: [],
   };
@@ -111,6 +111,7 @@ export const normalizeData = (raw) => {
       raw.weightGoal?.heightCm != null && raw.weightGoal.heightCm !== ''
         ? Number(raw.weightGoal.heightCm)
         : null,
+    unit: raw.weightGoal?.unit === 'lb' ? 'lb' : 'kg',
   };
 
   return {
@@ -213,10 +214,12 @@ export const mergeDatasetsClient = (localRaw, remoteRaw) => {
       ? {
           targetWeight: remote.weightGoal.targetWeight ?? local.weightGoal.targetWeight,
           heightCm: remote.weightGoal.heightCm ?? local.weightGoal.heightCm,
+          unit: remote.weightGoal.unit || local.weightGoal.unit || 'kg',
         }
       : {
           targetWeight: local.weightGoal.targetWeight ?? remote.weightGoal.targetWeight,
           heightCm: local.weightGoal.heightCm ?? remote.weightGoal.heightCm,
+          unit: local.weightGoal.unit || remote.weightGoal.unit || 'kg',
         };
   const logMap = new Map();
   for (const l of [...local.aiLogs, ...remote.aiLogs]) {

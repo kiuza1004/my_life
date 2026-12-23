@@ -107,6 +107,33 @@ try {
   assert(q2.speechText.includes('주간보고'), '음성 응답 문장 누락');
   pass('음성 메모 말로 등록/말로 조회 파서 검증');
 
+  const {
+    buildDailySeries,
+    calcMovingAverage,
+    parseLineChartCSV,
+    buildLineChartCSV,
+    toDisplayWeight,
+    toStorageKg,
+  } = await import('../src/utils/weightUtils.js');
+
+  const lineCsv = 'date,weight_kg\n2026-12-20,73.5\n2026-12-21,73.1\n2026-12-22,72.8\nbad-row,999\n';
+  const parsedW = parseLineChartCSV(lineCsv);
+  assert.strictEqual(parsedW.count, 3);
+  assert.strictEqual(parsedW.entries['2026-12-22'], 72.8);
+  const wSeries = buildDailySeries([
+    { id: '1', date: '2026-12-20', weight: 73.5, updatedAt: '2026-12-20T08:00:00Z' },
+    { id: '2', date: '2026-12-20', weight: 73.2, updatedAt: '2026-12-20T09:00:00Z' },
+    { id: '3', date: '2026-12-21', weight: 72.8, updatedAt: '2026-12-21T08:00:00Z' },
+  ]);
+  assert.strictEqual(wSeries.length, 2);
+  assert.strictEqual(wSeries[0].kg, 73.2);
+  const ma = calcMovingAverage(wSeries, 7);
+  assert.strictEqual(Math.round(ma[1] * 10) / 10, 73.0);
+  const exportedW = buildLineChartCSV(wSeries);
+  assert(exportedW.startsWith('date,weight_kg\n2026-12-20,73.2'), 'line_chart CSV 출력 형식 불일치');
+  assert.strictEqual(toStorageKg(toDisplayWeight(70, 'lb'), 'lb'), 70);
+  pass('체중관리(line_chart 기준) CSV/이동평균/단위변환 검증');
+
   console.log('\n=== 3. 로컬 REST API + 동기화 서버 검증 ===');
   const { startServer } = await import('../server/index.js');
   const TEST_PORT = 34567;

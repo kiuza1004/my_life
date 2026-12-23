@@ -513,7 +513,100 @@ export const AppProvider = ({ children }) => {
             goal.targetWeight === '' || goal.targetWeight == null ? null : Number(goal.targetWeight),
           heightCm:
             goal.heightCm === '' || goal.heightCm == null ? null : Number(goal.heightCm),
+          unit: goal.unit === 'lb' ? 'lb' : 'kg',
         };
+      });
+    },
+    [commitMutation]
+  );
+
+  // Upsert weight by date (exact line_chart behavior: same date overwrites existing record)
+  const upsertWeightByDate = useCallback(
+    async (dateStr, weightKg, actor = 'user') => {
+      const rounded = Math.round(Number(weightKg) * 10) / 10;
+      return commitMutation((draft, now) => {
+        const sameDateItems = draft.weights.filter((w) => w.date === dateStr);
+        if (sameDateItems.length > 0) {
+          const keepId = sameDateItems[sameDateItems.length - 1].id;
+          // Remove any older duplicate records on the same date cleanly
+          for (const extra of sameDateItems) {
+            if (extra.id !== keepId) draft.deletedIds[extra.id] = now;
+          }
+          draft.weights = draft.weights
+            .filter((w) => w.date !== dateStr || w.id === keepId)
+            .map((w) => (w.id === keepId ? { ...w, weight: rounded, updatedAt: now } : w));
+          return draft.weights.find((w) => w.id === keepId);
+        }
+        const created = {
+          id: generateId(),
+          date: dateStr,
+          time: dayjs().format('HH:mm'),
+          weight: rounded,
+          bodyFat: null,
+          memo: '',
+          source: actor,
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.weights.push(created);
+        return created;
+      });
+    },
+    [commitMutation]
+  );
+
+  const removeWeightByDate = useCallback(
+    async (dateStr) => {
+      return commitMutation((draft, now) => {
+        for (const w of draft.weights) {
+          if (w.date === dateStr) draft.deletedIds[w.id] = now;
+        }
+        draft.weights = draft.weights.filter((w) => w.date !== dateStr);
+      });
+    },
+    [commitMutation]
+  );
+
+  const importWeightEntriesMap = useCallback(
+    async (entriesMap) => {
+      return commitMutation((draft, now) => {
+        let importedCount = 0;
+        for (const [dateStr, kgVal] of Object.entries(entriesMap || {})) {
+          const rounded = Math.round(Number(kgVal) * 10) / 10;
+          if (!Number.isFinite(rounded)) continue;
+          const existing = draft.weights.find((w) => w.date === dateStr);
+          if (existing) {
+            existing.weight = rounded;
+            existing.updatedAt = now;
+          } else {
+            draft.weights.push({
+              id: generateId(),
+              date: dateStr,
+              time: '08:00',
+              weight: rounded,
+              bodyFat: null,
+              memo: '',
+              source: 'user',
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+          importedCount += 1;
+        }
+        return importedCount;
+      });
+    },
+    [commitMutation]
+  );
+
+  const clearAllWeights = useCallback(
+    async () => {
+      return commitMutation((draft, now) => {
+        for (const w of draft.weights) {
+          draft.deletedIds[w.id] = now;
+        }
+        draft.weights = [];
+        draft.weightGoal = { targetWeight: null, heightCm: null, unit: 'kg' };
       });
     },
     [commitMutation]
@@ -741,6 +834,10 @@ export const AppProvider = ({ children }) => {
         editWeight,
         removeWeight,
         updateWeightGoal,
+        upsertWeightByDate,
+        removeWeightByDate,
+        importWeightEntriesMap,
+        clearAllWeights,
         importData,
         getSchedulesForDate,
         getAnniversariesForDate,

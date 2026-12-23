@@ -2,12 +2,22 @@
 // 새 버전 배포 시 package.json version, public/sw.js CACHE_NAME과 함께 갱신합니다.
 
 export const APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0';
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.0';
 
 export const BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 
 export const VERSION_HISTORY = [
+  {
+    version: '1.3.0',
+    date: '2026-12-23',
+    summary: '체중관리 화면을 기존 체중기록 앱(line_chart) 기준으로 개편',
+    changes: [
+      '일자별 체중 입력(같은 날짜 덮어쓰기) 및 6종 통계(시작·현재·변화·최저·7일 평균·BMI) 적용',
+      '30일/90일/1년/전체 추세 차트에 7일 이동평균선·목표선·목표 진행률 바 추가',
+      '기존 체중기록 앱 CSV(date,weight_kg) 내보내기/가져오기, kg/lb 단위 전환, 감량 팁 8종 반영',
+    ],
+  },
   {
     version: '1.2.0',
     date: '2026-12-23',

@@ -36,7 +36,7 @@ export default function HomeScreen({ onSelectModule }) {
       id: 'weight',
       icon: '⚖️',
       title: '체중관리',
-      desc: '체중 기록 · 변화 그래프 · 목표 체중 관리',
+      desc: '일자별 기록 · 7일 이동평균 추세 · BMI · CSV 연동',
       badge: latestWeight
         ? `최근 ${latestWeight.weight.toFixed(1)}kg (${latestWeight.date})`
         : '체중 기록 시작하기',
