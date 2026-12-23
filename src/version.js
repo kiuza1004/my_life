@@ -1,0 +1,41 @@
+// 앱 버전 및 변경 이력 단일 관리 파일
+// 새 버전 배포 시 package.json version, public/sw.js CACHE_NAME과 함께 갱신합니다.
+
+export const APP_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.0';
+
+export const BUILD_TIME =
+  typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
+
+export const VERSION_HISTORY = [
+  {
+    version: '1.1.0',
+    date: '2026-12-23',
+    summary: '메인 선택 화면(일정관리 / 메모관리 / 체중관리) 구성 및 하단 버전관리 추가',
+    changes: [
+      '메인 화면에서 일정관리 · 메모관리 · 체중관리를 선택해 진입하는 런처 구조로 개편',
+      '화면 최하단에 현재 버전, 빌드 시각, 버전 변경 이력 및 PWA 캐시 초기화 기능 추가',
+      '헤더에 메인 복귀 버튼 및 AI 비서·연동 설정 바로가기 배치',
+    ],
+  },
+  {
+    version: '1.0.1',
+    date: '2026-12-23',
+    summary: 'GitHub Pages HTTPS PWA 자동 배포 및 정적 호스팅 호환 적용',
+    changes: [
+      'GitHub Actions 기반 자동 빌드/배포 워크플로 구성',
+      '서브경로(/my_life/) PWA 매니페스트·서비스워커·알람음 경로 대응',
+      '정적 호스팅 환경에서 GitHub Gist 클라우드 동기화 자동 분기 지원',
+    ],
+  },
+  {
+    version: '1.0.0',
+    date: '2026-12-23',
+    summary: '마이 라이프 초기 버전 구축',
+    changes: [
+      '기존 scheduleapp JSON/CSV 100% 호환 일정관리(음력·공휴일·알람·기념일·검색)',
+      '메모관리 및 체중관리 기본 모듈 구성',
+      'AI 에이전트 연동(MCP 서버 18개 도구 · 로컬 REST/SSE 서버 · CLI · 앱 내 AI 비서)',
+    ],
+  },
+];
