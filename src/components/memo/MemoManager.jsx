@@ -40,18 +40,19 @@ export default function MemoManager({ onSendToSchedule }) {
   const [checklist, setChecklist] = useState([]);
   const [newCheckText, setNewCheckText] = useState('');
 
-  // ── 말로 등록 / 말로 조회 상태 ─────────────────────────────────────────
+  // ── 말로 등록(연속 듣기 + 이어 말하기 + 확인 저장) / 말로 조회 상태 ─────
   const sttSupported = isSpeechRecognitionSupported();
   const ttsSupported = isSpeechSynthesisSupported();
   const [voiceMode, setVoiceMode] = useState(null); // null | 'register' | 'query'
-  const [interimText, setInterimText] = useState('');
-  const [autoSaveVoice, setAutoSaveVoice] = useState(true);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [voiceDraftText, setVoiceDraftText] = useState('');
   const [voiceReadout, setVoiceReadout] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState(null);
   const [voiceQueryResult, setVoiceQueryResult] = useState(null);
 
   const recognitionRef = useRef(null);
+  const saveOnStopRef = useRef(false);
   const memosRef = useRef(memos);
   memosRef.current = memos;
 
@@ -70,13 +71,37 @@ export default function MemoManager({ onSendToSchedule }) {
     });
   };
 
-  const stopVoiceListening = () => {
-    recognitionRef.current?.stop();
+  const commitVoiceTextAsMemo = async (rawText) => {
+    const parsed = parseVoiceMemoRegistration(rawText);
+    if (!parsed) return null;
+    const saved = await createMemo({
+      title: parsed.title,
+      content: parsed.content,
+      category: parsed.category,
+      tags: parsed.tags,
+      pinned: parsed.pinned,
+      color: parsed.color,
+      checklist: parsed.checklist,
+    });
+    setVoiceQueryResult(null);
+    setVoiceDraftText('');
+    const speech = `${parsed.category !== '일반' ? `${parsed.category} 카테고리 ` : ''}${parsed.title} 메모를 등록했습니다.`;
+    setVoiceFeedback({
+      type: 'register',
+      transcript: rawText,
+      memo: saved,
+      speechText: speech,
+    });
+    showToast('🎙️ 말로 메모를 등록했습니다.', 'success');
+    readAloud(speech);
+    return saved;
   };
 
-  const startVoiceAction = (mode) => {
-    if (voiceMode === mode) {
-      stopVoiceListening();
+  const startVoiceAction = (mode, appendBaseText = '') => {
+    if (voiceMode === mode && !appendBaseText) {
+      // Stop cleanly -> goes to draft confirmation (for register) or runs query
+      saveOnStopRef.current = false;
+      recognitionRef.current?.stop();
       return;
     }
     if (voiceMode) {
@@ -84,53 +109,29 @@ export default function MemoManager({ onSendToSchedule }) {
     }
     stopSpeaking();
     setIsSpeaking(false);
-    setInterimText('');
+    saveOnStopRef.current = false;
+
+    const base = String(appendBaseText || '').trim();
+    setLiveTranscript(base);
+    if (mode === 'register') {
+      setVoiceFeedback(null);
+    }
     setVoiceMode(mode);
 
-    recognitionRef.current = startKoreanRecognition({
-      onInterim: (text) => setInterimText(text),
-      onFinal: async (transcript) => {
-        setInterimText('');
-        if (mode === 'register') {
-          const parsed = parseVoiceMemoRegistration(transcript);
-          if (!parsed) return;
+    const isContinuous = mode === 'register';
 
-          if (autoSaveVoice) {
-            const saved = await createMemo({
-              title: parsed.title,
-              content: parsed.content,
-              category: parsed.category,
-              tags: parsed.tags,
-              pinned: parsed.pinned,
-              color: parsed.color,
-              checklist: parsed.checklist,
-            });
-            setVoiceQueryResult(null);
-            const speech = `${parsed.category !== '일반' ? `${parsed.category} 카테고리 ` : ''}${parsed.title} 메모를 등록했습니다.`;
-            setVoiceFeedback({
-              type: 'register',
-              transcript,
-              memo: saved,
-              speechText: speech,
-            });
-            showToast('🎙️ 말로 메모를 등록했습니다.', 'success');
-            readAloud(speech);
+    recognitionRef.current = startKoreanRecognition({
+      continuous: isContinuous,
+      initialText: base,
+      onInterim: (fullText) => setLiveTranscript(fullText),
+      onFinal: async (transcript) => {
+        if (mode === 'register') {
+          if (saveOnStopRef.current) {
+            saveOnStopRef.current = false;
+            await commitVoiceTextAsMemo(transcript);
           } else {
-            setEditingId(null);
-            setTitle(parsed.title);
-            setContent(parsed.content);
-            setCategory(parsed.category);
-            setTagInput(parsed.tags.join(', '));
-            setPinned(parsed.pinned);
-            setColor('#FFFFFF');
-            setChecklist([]);
-            setEditorOpen(true);
-            setVoiceFeedback({
-              type: 'draft',
-              transcript,
-              speechText: '음성 내용이 입력창에 채워졌습니다. 확인 후 저장해 주세요.',
-            });
-            showToast('음성 내용을 입력창에 채웠습니다. 확인 후 저장하세요.', 'info');
+            // Do NOT auto-save half-baked speech on silence — keep in draft for review or "이어 말하기"
+            setVoiceDraftText(transcript);
           }
         } else if (mode === 'query') {
           const result = queryMemosByVoice(transcript, memosRef.current);
@@ -156,11 +157,48 @@ export default function MemoManager({ onSendToSchedule }) {
       },
       onEnd: () => {
         setVoiceMode(null);
-        setInterimText('');
+        setLiveTranscript('');
         recognitionRef.current = null;
       },
     });
   };
+
+  const handleStopAndSaveNow = () => {
+    saveOnStopRef.current = true;
+    recognitionRef.current?.stop();
+  };
+
+  const handleStopToDraft = () => {
+    saveOnStopRef.current = false;
+    recognitionRef.current?.stop();
+  };
+
+  const handleCancelVoice = () => {
+    saveOnStopRef.current = false;
+    recognitionRef.current?.abort();
+    setVoiceMode(null);
+    setLiveTranscript('');
+  };
+
+  const handleTransferDraftToEditor = () => {
+    const parsed = parseVoiceMemoRegistration(voiceDraftText);
+    if (!parsed) return;
+    setEditingId(null);
+    setTitle(parsed.title);
+    setContent(parsed.content);
+    setCategory(parsed.category);
+    setTagInput(parsed.tags.join(', '));
+    setPinned(parsed.pinned);
+    setColor('#FFFFFF');
+    setChecklist([]);
+    setEditorOpen(true);
+    setVoiceDraftText('');
+  };
+
+  const draftPreview = useMemo(
+    () => (voiceDraftText.trim() ? parseVoiceMemoRegistration(voiceDraftText) : null),
+    [voiceDraftText]
+  );
 
   const resetForm = () => {
     setEditingId(null);
@@ -221,6 +259,7 @@ export default function MemoManager({ onSendToSchedule }) {
       checklist,
     };
 
+    setVoiceQueryResult(null);
     if (editingId) {
       await editMemo(editingId, payload);
       showToast('메모를 수정했습니다.', 'success');
@@ -278,7 +317,6 @@ export default function MemoManager({ onSendToSchedule }) {
 
   const filteredMemos = useMemo(() => {
     if (voiceQueryResult) {
-      // Keep live state synchronized even if user checks/edits/deletes a matched memo
       const matchedIds = new Set(voiceQueryResult.matches.map((m) => m.id));
       return memos
         .filter((m) => matchedIds.has(m.id))
@@ -308,14 +346,14 @@ export default function MemoManager({ onSendToSchedule }) {
 
   return (
     <div className="module-stack">
-      {/* 말로 등록 / 말로 조회 패널 */}
+      {/* 말로 등록 (연속 듣기 + 이어 말하기) / 말로 조회 패널 */}
       <section className="card voice-memo-card">
         <div className="card-top-row mb-8">
           <div>
             <h2 className="module-title">🎙️ 말로 메모 등록 · 조회</h2>
             <p className="module-sub">
               {sttSupported
-                ? '버튼을 누르고 한국어로 말씀하세요 (무료 브라우저 음성 인식)'
+                ? '연속 듣기 지원: 잠깐 쉬어도 끊기지 않고, 끝낸 뒤 이어 말하기가 가능합니다.'
                 : '현재 브라우저는 음성 인식을 지원하지 않습니다 (Chrome/Safari/Edge HTTPS 권장)'}
             </p>
           </div>
@@ -338,13 +376,17 @@ export default function MemoManager({ onSendToSchedule }) {
             type="button"
             className={`voice-action-btn register ${voiceMode === 'register' ? 'listening' : ''}`}
             disabled={!sttSupported}
-            onClick={() => startVoiceAction('register')}
+            onClick={() => startVoiceAction('register', voiceDraftText)}
           >
             <span className="voice-action-icon">{voiceMode === 'register' ? '🔴' : '🎙️'}</span>
             <span className="voice-action-label">
-              {voiceMode === 'register' ? '듣는 중... (탭하여 완료)' : '말로 등록'}
+              {voiceMode === 'register'
+                ? '연속 듣기 중... (탭하여 확인)'
+                : voiceDraftText
+                ? '이어 말하기'
+                : '말로 등록'}
             </span>
-            <span className="voice-action-hint">예: "업무 메모 회의 자료 준비"</span>
+            <span className="voice-action-hint">완료 버튼을 누를 때까지 계속 듣습니다</span>
           </button>
 
           <button
@@ -357,48 +399,118 @@ export default function MemoManager({ onSendToSchedule }) {
             <span className="voice-action-label">
               {voiceMode === 'query' ? '듣는 중... (탭하여 검색)' : '말로 조회'}
             </span>
-            <span className="voice-action-hint">예: "장보기 메모 찾아줘"</span>
+            <span className="voice-action-hint">예: "치과 메모 찾아줘"</span>
           </button>
         </div>
 
-        <div className="voice-options-row mt-8">
-          <label className="pin-toggle small">
-            <input
-              type="checkbox"
-              checked={autoSaveVoice}
-              onChange={(e) => setAutoSaveVoice(e.target.checked)}
-            />
-            <span>말하면 즉시 저장</span>
-          </label>
-          {ttsSupported && (
+        {ttsSupported && (
+          <div className="voice-options-row mt-8">
             <label className="pin-toggle small">
               <input
                 type="checkbox"
                 checked={voiceReadout}
                 onChange={(e) => setVoiceReadout(e.target.checked)}
               />
-              <span>🔊 결과 음성으로 읽기</span>
+              <span>🔊 등록/조회 결과 음성으로 읽기</span>
             </label>
-          )}
-        </div>
+          </div>
+        )}
 
+        {/* 실시간 음성 인식 박스 */}
         {voiceMode && (
           <div className="voice-live-box mt-8">
             <div className="voice-live-header">
               <span className="voice-pulse-dot" />
               <strong>
-                {voiceMode === 'register' ? '등록할 메모를 말씀하세요...' : '찾을 메모를 말씀하세요...'}
+                {voiceMode === 'register'
+                  ? '연속 듣기 중 — 잠깐 멈춰도 이어서 받아 적습니다'
+                  : '찾을 메모를 말씀하세요...'}
               </strong>
-              <button type="button" className="link-btn" onClick={stopVoiceListening}>
-                완료
+              <button type="button" className="link-btn" onClick={handleCancelVoice}>
+                취소
               </button>
             </div>
             <div className="voice-live-text">
-              {interimText || '음성을 기다리는 중입니다...'}
+              {liveTranscript || '음성을 기다리는 중입니다...'}
+            </div>
+            {voiceMode === 'register' && (
+              <div className="btn-group mt-8">
+                <button type="button" className="btn btn-outline btn-sm flex-1" onClick={handleStopToDraft}>
+                  ⏸ 멈추고 확인
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm flex-1"
+                  disabled={!liveTranscript.trim()}
+                  onClick={handleStopAndSaveNow}
+                >
+                  ✅ 바로 저장
+                </button>
+              </div>
+            )}
+            {voiceMode === 'query' && (
+              <div className="btn-group mt-8">
+                <button type="button" className="btn btn-primary btn-sm flex-1" onClick={handleStopToDraft}>
+                  🔍 검색 완료
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 음성 메모 초안 확인 & 이어 말하기 박스 */}
+        {!voiceMode && voiceDraftText && (
+          <div className="voice-draft-box mt-8">
+            <div className="voice-result-top mb-6">
+              <strong>📝 음성 메모 확인 (저장 전)</strong>
+              {draftPreview && (
+                <span className="cat-badge">
+                  {draftPreview.pinned ? '📌 ' : ''}
+                  {draftPreview.category}
+                </span>
+              )}
+            </div>
+            <textarea
+              className="textarea mb-8"
+              rows={3}
+              value={voiceDraftText}
+              onChange={(e) => setVoiceDraftText(e.target.value)}
+              placeholder="인식된 음성 내용 — 수정하거나 이어 말하기로 추가할 수 있습니다"
+            />
+            <div className="btn-group">
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => startVoiceAction('register', voiceDraftText)}
+              >
+                🎙️ 이어 말하기
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={handleTransferDraftToEditor}
+              >
+                ✏️ 상세 편집
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm flex-1"
+                onClick={() => commitVoiceTextAsMemo(voiceDraftText)}
+              >
+                ✅ 메모 저장
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-danger btn-sm"
+                onClick={() => setVoiceDraftText('')}
+              >
+                삭제
+              </button>
             </div>
           </div>
         )}
 
+        {/* 등록/조회 완료 결과 박스 */}
         {voiceFeedback && !voiceMode && (
           <div className={`voice-result-box mt-8 ${voiceFeedback.type}`}>
             <div className="voice-result-top">
@@ -482,7 +594,7 @@ export default function MemoManager({ onSendToSchedule }) {
         )}
       </section>
 
-      {/* 기존 메모 검색 및 직접 작성 헤더 */}
+      {/* 메모 검색 및 직접 작성 헤더 */}
       <section className="card">
         <div className="card-top-row">
           <div>

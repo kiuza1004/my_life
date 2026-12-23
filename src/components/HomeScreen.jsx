@@ -1,16 +1,18 @@
 import React from 'react';
 import dayjs from 'dayjs';
 import { useApp } from '../context/AppContext';
+import { buildDailySeries, toDisplayWeight, unitLabel, fmtWeight } from '../utils/weightUtils';
 
 export default function HomeScreen({ onSelectModule }) {
-  const { schedules, anniversaries, memos, weights, today } = useApp();
+  const { schedules, anniversaries, memos, weights, weightGoal, today } = useApp();
 
   const todaySchedules = schedules.filter((s) => s.date === today);
   const undoneToday = todaySchedules.filter((s) => !s.completed).length;
 
-  const latestWeight = [...weights].sort((a, b) =>
-    `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
-  )[0];
+  const unit = weightGoal?.unit === 'lb' ? 'lb' : 'kg';
+  const u = unitLabel(unit);
+  const dailySeries = buildDailySeries(weights);
+  const latestWeight = dailySeries[dailySeries.length - 1] || null;
 
   const menuCards = [
     {
@@ -38,7 +40,7 @@ export default function HomeScreen({ onSelectModule }) {
       title: '체중관리',
       desc: '일자별 기록 · 7일 이동평균 추세 · BMI · CSV 연동',
       badge: latestWeight
-        ? `최근 ${latestWeight.weight.toFixed(1)}kg (${latestWeight.date})`
+        ? `최근 ${fmtWeight(toDisplayWeight(latestWeight.kg, unit))}${u} (${latestWeight.date})`
         : '체중 기록 시작하기',
       accent: 'green',
     },

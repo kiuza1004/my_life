@@ -1936,6 +1936,13 @@ button, input, select, textarea {
   min-height: 20px;
 }
 
+.voice-draft-box {
+  background: #FFFDF2;
+  border: 1px solid #FDE08D;
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
 .voice-result-box {
   border-radius: 10px;
   padding: 10px 12px;

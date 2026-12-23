@@ -472,6 +472,62 @@ export const addWeightRecord = (input, actor = 'user') => {
   return item;
 };
 
+// Date-unique upsert matching WeightManager (line_chart): same date overwrites existing daily entry
+export const upsertWeightByDateRecord = (input, actor = 'user') => {
+  const data = loadData();
+  const now = new Date().toISOString();
+  const dateStr = String(input.date || dayjs().format('YYYY-MM-DD')).slice(0, 10);
+  const rounded = Math.round(Number(input.weight) * 10) / 10;
+  const sameDate = data.weights.filter((w) => w.date === dateStr);
+  let resultItem;
+
+  if (sameDate.length > 0) {
+    const keepId = sameDate[sameDate.length - 1].id;
+    for (const extra of sameDate) {
+      if (extra.id !== keepId) data.deletedIds[extra.id] = now;
+    }
+    data.weights = data.weights
+      .filter((w) => w.date !== dateStr || w.id === keepId)
+      .map((w) =>
+        w.id === keepId
+          ? normalizeWeight(
+              {
+                ...w,
+                weight: rounded,
+                time: input.time || w.time,
+                bodyFat: input.bodyFat !== undefined ? input.bodyFat : w.bodyFat,
+                memo: input.memo !== undefined ? input.memo : w.memo,
+                source: actor,
+                updatedAt: now,
+              },
+              now
+            )
+          : w
+      );
+    resultItem = data.weights.find((w) => w.id === keepId);
+  } else {
+    resultItem = normalizeWeight(
+      {
+        ...input,
+        date: dateStr,
+        weight: rounded,
+        id: input.id || generateId(),
+        source: actor,
+        createdAt: now,
+        updatedAt: now,
+      },
+      now
+    );
+    data.weights.push(resultItem);
+  }
+
+  if (actor !== 'user') {
+    appendAiLog(data, actor, 'upsert_weight', `[${resultItem.date}] ${resultItem.weight}kg`);
+  }
+  saveData(data);
+  return resultItem;
+};
+
 export const updateWeightRecord = (id, updates, actor = 'user') => {
   const data = loadData();
   const idx = data.weights.findIndex((w) => w.id === id);
@@ -546,13 +602,25 @@ export const buildBriefing = (data, baseDateStr = dayjs().format('YYYY-MM-DD'), 
 
   const pinnedMemos = data.memos.filter((m) => m.pinned);
 
-  const sortedWeights = [...data.weights].sort(
-    (a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
+  // Collapse weights by date so briefing matches WeightManager's daily series
+  const byDate = new Map();
+  const ascWeights = [...data.weights].sort((a, b) =>
+    `${a.date} ${a.time || ''} ${a.updatedAt || ''}`.localeCompare(
+      `${b.date} ${b.time || ''} ${b.updatedAt || ''}`
+    )
   );
-  const latestWeight = sortedWeights[0] || null;
-  const previousWeight = sortedWeights[1] || null;
+  for (const w of ascWeights) {
+    if (w?.date && Number.isFinite(Number(w.weight))) byDate.set(w.date, w);
+  }
+  const dailyAsc = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const latestWeight = dailyAsc[dailyAsc.length - 1] || null;
+  const previousWeight = dailyAsc[dailyAsc.length - 2] || null;
   const weightDelta = latestWeight && previousWeight
     ? Math.round((latestWeight.weight - previousWeight.weight) * 10) / 10
+    : null;
+  const last7 = dailyAsc.slice(-7);
+  const avg7 = last7.length
+    ? Math.round((last7.reduce((sum, w) => sum + w.weight, 0) / last7.length) * 10) / 10
     : null;
 
   let bmi = null;
@@ -573,13 +641,15 @@ export const buildBriefing = (data, baseDateStr = dayjs().format('YYYY-MM-DD'), 
       latest: latestWeight,
       previous: previousWeight,
       delta: weightDelta,
+      avg7,
+      unit: data.weightGoal?.unit || 'kg',
       targetWeight: data.weightGoal?.targetWeight ?? null,
       toGoal:
         latestWeight && data.weightGoal?.targetWeight != null
           ? Math.round((latestWeight.weight - data.weightGoal.targetWeight) * 10) / 10
           : null,
       bmi,
-      totalRecords: data.weights.length,
+      totalRecords: dailyAsc.length,
     },
     recentAiLogs: (data.aiLogs || []).slice(0, 10),
   };

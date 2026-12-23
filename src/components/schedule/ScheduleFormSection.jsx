@@ -79,6 +79,12 @@ export default function ScheduleFormSection({
   );
 
   useEffect(() => {
+    return () => {
+      stopAlarmSound();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!editItemId) return;
     const item = schedules.find((s) => s.id === editItemId);
     if (item) loadItemIntoForm(item);

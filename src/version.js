@@ -2,12 +2,23 @@
 // 새 버전 배포 시 package.json version, public/sw.js CACHE_NAME과 함께 갱신합니다.
 
 export const APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.0';
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.4.0';
 
 export const BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 
 export const VERSION_HISTORY = [
+  {
+    version: '1.4.0',
+    date: '2026-12-24',
+    summary: '음성 메모 연속 듣기·이어 말하기 개선 및 전반적 버그·동기화 안정화',
+    changes: [
+      '메모관리 [말로 등록] 연속 듣기(중간 멈춤 끊김 방지) + 초안 확인 + [이어 말하기] 지원',
+      '음성 조회 한국어 명사 매칭(치과·포도 등 2음절 보존) 및 카테고리 키워드 검색 정확도 개선',
+      '자정 날짜 자동 갱신, Gist 덮어쓰기 tombstone 동기화, 동시 알람 큐, 2026 토요일 대체공휴일(광복절·개천절) 보완',
+      '체중관리 증량 목표 진행률·단위 연동 통일, AI 비서 대화 유지·음성 입력, PWA 앱 바로가기(shortcuts) 추가',
+    ],
+  },
   {
     version: '1.3.0',
     date: '2026-12-23',

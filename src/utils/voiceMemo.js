@@ -1,5 +1,5 @@
 // 무료 브라우저 내장 Web Speech API (음성 인식 STT + 음성 합성 TTS) 기반
-// 한국어 음성 메모 등록/조회 파서 및 엔진
+// 한국어 음성 메모 연속 등록(끊김 방지) / 이어 말하기 / 조회 파서 및 엔진
 
 const KNOWN_CATEGORIES = ['업무', '개인', '아이디어', '할일', '건강', '일반'];
 
@@ -31,7 +31,33 @@ const translateRecognitionError = (code) => {
   }
 };
 
-export const startKoreanRecognition = ({ onInterim, onFinal, onError, onEnd }) => {
+const joinTranscript = (a, b) => {
+  const left = (a || '').trim();
+  const right = (b || '').trim();
+  if (!left) return right;
+  if (!right) return left;
+  if (left.endsWith(right)) return left;
+  return `${left} ${right}`;
+};
+
+/**
+ * 한국어 음성 인식 시작
+ * @param {object} opts
+ * @param {boolean} [opts.continuous=false] true면 사용자가 stop() 호출할 때까지 잠깐 멈춰도 끊지 않고 자동 이어듣기
+ * @param {string} [opts.initialText=''] 이어 말하기 시 기존 누적 텍스트
+ * @param {(fullText: string, interimPart: string) => void} [opts.onInterim]
+ * @param {(finalText: string) => void} [opts.onFinal]
+ * @param {(msg: string) => void} [opts.onError]
+ * @param {() => void} [opts.onEnd]
+ */
+export const startKoreanRecognition = ({
+  continuous = false,
+  initialText = '',
+  onInterim,
+  onFinal,
+  onError,
+  onEnd,
+} = {}) => {
   if (!isSpeechRecognitionSupported()) {
     onError?.('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome, Edge 또는 Safari(HTTPS)를 이용해 주세요.');
     onEnd?.();
@@ -39,61 +65,151 @@ export const startKoreanRecognition = ({ onInterim, onFinal, onError, onEnd }) =
   }
 
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const recognition = new SpeechRec();
-  recognition.lang = 'ko-KR';
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  recognition.maxAlternatives = 1;
 
-  let finalText = '';
+  let committed = String(initialText || '').trim();
+  let manualStop = false;
+  let aborted = false;
   let finished = false;
+  let fatalError = false;
+  let activeRec = null;
+  let restartTimer = null;
+  let restartCount = 0;
+  const MAX_AUTO_RESTARTS = 25;
 
-  recognition.onresult = (event) => {
-    let interim = '';
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const piece = event.results[i][0]?.transcript || '';
-      if (event.results[i].isFinal) {
-        finalText += piece;
-      } else {
-        interim += piece;
-      }
-    }
-    const combined = (finalText + interim).trim();
-    if (combined) onInterim?.(combined);
-  };
-
-  recognition.onerror = (event) => {
-    const msg = translateRecognitionError(event.error);
-    if (msg) onError?.(msg);
-  };
-
-  recognition.onend = () => {
+  const finalize = () => {
     if (finished) return;
     finished = true;
-    const cleaned = finalText.trim();
-    if (cleaned) {
-      onFinal?.(cleaned);
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    if (!aborted && committed.trim()) {
+      onFinal?.(committed.trim());
     }
     onEnd?.();
   };
 
-  try {
-    recognition.start();
-  } catch (err) {
-    onError?.(err?.message || '음성 인식을 시작할 수 없습니다.');
-    onEnd?.();
-    return null;
-  }
+  const launchSession = () => {
+    if (aborted || manualStop || finished) {
+      finalize();
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    activeRec = recognition;
+    recognition.lang = 'ko-KR';
+    recognition.interimResults = true;
+    recognition.continuous = Boolean(continuous);
+    recognition.maxAlternatives = 1;
+
+    let sessionFinal = '';
+    let sessionInterim = '';
+    let lastSegment = '';
+
+    recognition.onresult = (event) => {
+      let nextFinal = '';
+      let nextInterim = '';
+      let prevSeg = '';
+
+      // Rebuild from 0 to avoid Android Chrome duplicate resultIndex quirk
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const piece = (res[0]?.transcript || '').trim();
+        if (!piece) continue;
+        if (res.isFinal) {
+          if (piece !== prevSeg) {
+            nextFinal = joinTranscript(nextFinal, piece);
+            prevSeg = piece;
+          }
+        } else {
+          nextInterim = joinTranscript(nextInterim, piece);
+        }
+      }
+
+      sessionFinal = nextFinal;
+      sessionInterim = nextInterim;
+      lastSegment = prevSeg;
+
+      const combined = joinTranscript(committed, joinTranscript(sessionFinal, sessionInterim));
+      if (combined) {
+        onInterim?.(combined, sessionInterim);
+      }
+    };
+
+    recognition.onerror = (event) => {
+      const code = event.error;
+      // In continuous mode, a brief pause ("no-speech") should NOT abort or spam an error
+      if (continuous && code === 'no-speech' && !manualStop && !aborted) {
+        return;
+      }
+      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
+        fatalError = true;
+      }
+      const msg = translateRecognitionError(code);
+      if (msg) onError?.(msg);
+    };
+
+    recognition.onend = () => {
+      if (aborted || finished) return;
+
+      // Commit whatever speech was recognized in this session (including pending interim if stopped cleanly)
+      const sessionText = sessionFinal || ((manualStop || continuous) ? sessionInterim : '');
+      if (sessionText) {
+        committed = joinTranscript(committed, sessionText);
+      }
+      void lastSegment;
+
+      if (continuous && !manualStop && !fatalError && restartCount < MAX_AUTO_RESTARTS) {
+        restartCount += 1;
+        onInterim?.(committed, '');
+        restartTimer = setTimeout(() => {
+          launchSession();
+        }, 120);
+        return;
+      }
+
+      finalize();
+    };
+
+    try {
+      recognition.start();
+    } catch (err) {
+      fatalError = true;
+      onError?.(err?.message || '음성 인식을 시작할 수 없습니다.');
+      finalize();
+    }
+  };
+
+  launchSession();
 
   return {
     stop: () => {
-      try { recognition.stop(); } catch {}
+      manualStop = true;
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+        finalize();
+        return;
+      }
+      try {
+        activeRec?.stop();
+      } catch {
+        finalize();
+      }
     },
     abort: () => {
-      finished = true;
-      try { recognition.abort(); } catch {}
-      onEnd?.();
+      aborted = true;
+      manualStop = true;
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+      try {
+        activeRec?.abort();
+      } catch {}
+      finalize();
     },
+    getCurrentText: () => committed,
   };
 };
 
@@ -142,12 +258,10 @@ export const parseVoiceMemoRegistration = (rawTranscript) => {
   let pinned = false;
   const tags = ['음성메모'];
 
-  // 1. 앞부분 안내어 정리 ("메모 등록해줘", "새 메모", "메모 추가" 등)
   working = working
-    .replace(/^(?:새\s*)?메모\s*(?:등록|추가|저장|작성)(?:해\s*줘|해줘|해주세요|해)?\s*[:\-]?\s*/i, '')
+    .replace(/^(?:새\s*)?메모\s*(?:등록|추가|저장|작성)?(?:해\s*줘|해줘|해주세요|해)?\s*[:\-]?\s*/i, '')
     .trim();
 
-  // 2. 고정 키워드 감지 ("고정 메모 ...", "중요 고정 ...", "... 상단 고정해줘")
   if (/^(?:상단\s*)?(?:중요\s*)?고정\s*(?:메모)?\s+/i.test(working)) {
     pinned = true;
     working = working.replace(/^(?:상단\s*)?(?:중요\s*)?고정\s*(?:메모)?\s+/i, '').trim();
@@ -156,7 +270,6 @@ export const parseVoiceMemoRegistration = (rawTranscript) => {
     working = working.replace(/(?:상단\s*)?고정(?:해\s*줘|해줘|해)?$/i, '').trim();
   }
 
-  // 3. 카테고리 감지 (예: "업무 메모 ...", "건강 카테고리 ...", "할 일 메모 ...")
   const normalizedWorking = working.replace(/^할\s*일/, '할일');
   for (const cat of KNOWN_CATEGORIES) {
     const re = new RegExp(`^${cat}\\s*(?:카테고리|메모|노트)?\\s*[:\\-]?\\s+`, 'i');
@@ -167,7 +280,6 @@ export const parseVoiceMemoRegistration = (rawTranscript) => {
     }
   }
 
-  // 4. 끝부분 태그 추출 (예: "... 태그 장보기 마트")
   const tagMatch = working.match(/\s+태그\s+(.+)$/);
   if (tagMatch) {
     const extraTags = tagMatch[1]
@@ -180,14 +292,12 @@ export const parseVoiceMemoRegistration = (rawTranscript) => {
     working = working.slice(0, tagMatch.index).trim();
   }
 
-  // 5. 끝부분 종결어 정리 ("... 라고 저장해줘", "... 등록해줘", "... 메모해줘")
   working = working
     .replace(/\s*(?:이라고|라고)?\s*(?:메모|등록|저장|추가)(?:해\s*줘|해줘|해주세요|해)?$/i, '')
     .trim();
 
   if (!working) working = original;
 
-  // 6. 제목 / 내용 분리
   let title = '';
   let content = '';
 
@@ -210,7 +320,6 @@ export const parseVoiceMemoRegistration = (rawTranscript) => {
     title = working;
     content = working;
   } else {
-    // 첫 어절/구절을 제목으로, 전체 발언을 내용으로 보존
     const words = working.split(/\s+/);
     let head = '';
     for (const w of words) {
@@ -239,6 +348,7 @@ const STOP_WORDS = new Set([
   '찾아줘', '찾아', '찾아봐', '검색해줘', '검색해', '검색', '조회해줘', '조회해', '조회',
   '보여줘', '보여', '알려줘', '알려', '읽어줘', '읽어', '말해줘', '뭐야', '뭐였지', '있어',
   '있나', '좀', '줘', '해줘', '해주세요', '어디', '무슨', '어떤', '내가', '적은', '쓴', '저장한',
+  '카테고리',
 ]);
 
 const stripKoreanParticle = (token) => {
@@ -261,30 +371,45 @@ export const queryMemosByVoice = (rawTranscript, memos = []) => {
   const pinnedOnly = /(?:고정|중요한?)\s*(?:메모|노트|목록)?/.test(normalized);
   const wantAll = /(?:전체|모든|다|최근)\s*(?:메모|노트|목록)?/.test(normalized) && !pinnedOnly;
 
-  // 카테고리 필터 감지
+  let explicitCategoryPhrase = false;
   let categoryFilter = null;
   for (const cat of KNOWN_CATEGORIES) {
-    if (new RegExp(`(?:^|\\s)${cat}(?:\\s|카테고리|메모|$)`).test(normalized)) {
+    if (new RegExp(`(?:^|\\s)${cat}\\s*카테고리`).test(normalized)) {
+      categoryFilter = cat;
+      explicitCategoryPhrase = true;
+      break;
+    }
+    if (new RegExp(`(?:^|\\s)${cat}(?:\\s|메모|노트|$)`).test(normalized)) {
       categoryFilter = cat;
       break;
     }
   }
 
-  // 키워드 토큰 추출
-  const rawTokens = normalized
+  // Keep both raw token & stripped token so 2-char Korean nouns ("치과", "포도", "사과") are never mangled
+  const rawWords = normalized
     .replace(/[?!.,'"]/g, ' ')
     .split(/\s+/)
-    .map((t) => stripKoreanParticle(t.trim()))
-    .filter((t) => t.length > 0 && !STOP_WORDS.has(t));
+    .map((w) => w.trim())
+    .filter(Boolean);
 
-  const keywords = rawTokens.filter((t) => {
-    if (categoryFilter && t === categoryFilter) return false;
-    if (pinnedOnly && /^(?:고정|중요|중요한)$/.test(t)) return false;
-    if (wantAll && /^(?:전체|모든|다|최근)$/.test(t)) return false;
-    return true;
-  });
+  const keywordPairs = [];
+  for (const raw of rawWords) {
+    const stripped = stripKoreanParticle(raw);
+    if (STOP_WORDS.has(raw) || STOP_WORDS.has(stripped)) continue;
+    if (pinnedOnly && /^(?:고정|중요|중요한)$/.test(stripped)) continue;
+    if (wantAll && /^(?:전체|모든|다|최근)$/.test(stripped)) continue;
+    if (categoryFilter && (raw === categoryFilter || stripped === categoryFilter)) {
+      continue;
+    }
+    keywordPairs.push({
+      raw: raw.toLowerCase(),
+      stripped: stripped.length >= 2 ? stripped.toLowerCase() : raw.toLowerCase(),
+    });
+  }
 
-  // 기본 정렬: 고정 우선 + 최신 수정순
+  // Strict category filter ONLY when user explicitly said "<cat> 카테고리" OR gave no extra keywords
+  const strictCategoryOnly = Boolean(categoryFilter) && (explicitCategoryPhrase || keywordPairs.length === 0);
+
   const sorted = [...memos].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '');
@@ -292,32 +417,47 @@ export const queryMemosByVoice = (rawTranscript, memos = []) => {
 
   let candidates = sorted;
   if (pinnedOnly) candidates = candidates.filter((m) => m.pinned);
-  if (categoryFilter) candidates = candidates.filter((m) => m.category === categoryFilter);
+  if (strictCategoryOnly) {
+    candidates = candidates.filter((m) => m.category === categoryFilter);
+  }
+
+  // Include soft category term in search if user gave extra keywords (so "업무 미팅" finds memos in "일반" too!)
+  const searchTerms = [...keywordPairs];
+  if (categoryFilter && !strictCategoryOnly) {
+    searchTerms.push({ raw: categoryFilter.toLowerCase(), stripped: categoryFilter.toLowerCase() });
+  }
 
   let matches = candidates;
 
-  if (keywords.length > 0) {
+  if (searchTerms.length > 0) {
     const scoreMemo = (m) => {
       const titleL = (m.title || '').toLowerCase();
       const contentL = (m.content || '').toLowerCase();
       const tagsL = (m.tags || []).join(' ').toLowerCase();
       const checkL = (m.checklist || []).map((c) => c.text).join(' ').toLowerCase();
-      const combined = `${titleL} ${contentL} ${tagsL} ${checkL} ${(m.category || '').toLowerCase()}`;
+      const catL = (m.category || '').toLowerCase();
+      const combined = `${titleL} ${contentL} ${tagsL} ${checkL} ${catL}`;
 
       let matchedCount = 0;
       let score = 0;
-      for (const kw of keywords) {
-        const k = kw.toLowerCase();
-        if (combined.includes(k)) {
+      for (const term of searchTerms) {
+        const hitRaw = combined.includes(term.raw);
+        const hitStripped = term.stripped !== term.raw && combined.includes(term.stripped);
+        if (hitRaw || hitStripped) {
           matchedCount += 1;
-          score += titleL.includes(k) ? 3 : tagsL.includes(k) ? 2 : 1;
+          const base = hitRaw ? 2 : 1;
+          score += titleL.includes(term.raw) || titleL.includes(term.stripped)
+            ? base + 3
+            : tagsL.includes(term.raw) || tagsL.includes(term.stripped)
+            ? base + 2
+            : base;
         }
       }
       return { matchedCount, score };
     };
 
     const scored = candidates.map((m) => ({ m, ...scoreMemo(m) }));
-    const allMatch = scored.filter((x) => x.matchedCount === keywords.length);
+    const allMatch = scored.filter((x) => x.matchedCount === searchTerms.length);
     const anyMatch = scored.filter((x) => x.matchedCount > 0);
     const picked = allMatch.length > 0 ? allMatch : anyMatch;
     matches = picked
@@ -328,10 +468,9 @@ export const queryMemosByVoice = (rawTranscript, memos = []) => {
   const labelParts = [];
   if (pinnedOnly) labelParts.push('고정');
   if (categoryFilter) labelParts.push(categoryFilter);
-  if (keywords.length > 0) labelParts.push(keywords.join(' '));
+  if (keywordPairs.length > 0) labelParts.push(keywordPairs.map((k) => k.stripped).join(' '));
   const filterLabel = labelParts.length > 0 ? labelParts.join(' · ') : '전체 메모';
 
-  // 음성 안내 문장 생성
   let speechText = '';
   if (matches.length === 0) {
     speechText = `${filterLabel} 조건과 일치하는 메모를 찾지 못했습니다.`;
@@ -354,7 +493,7 @@ export const queryMemosByVoice = (rawTranscript, memos = []) => {
   return {
     query: original,
     filterLabel,
-    keywords,
+    keywords: keywordPairs.map((k) => k.stripped),
     categoryFilter,
     pinnedOnly,
     matches,

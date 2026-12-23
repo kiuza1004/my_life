@@ -242,6 +242,22 @@ export default function WeightManager() {
     return existing != null ? fmtWeight(toDisplayWeight(existing, unit)) : '';
   });
   const [currentRange, setCurrentRange] = useState(30);
+  const hydratedTodayRef = useRef(false);
+  const prevUnitRef = useRef(unit);
+
+  // Hydrate input when async sync arrives or unit switches; avoid clobbering manual clears after submit
+  useEffect(() => {
+    const existing = entryMap.get(entryDate);
+    if (prevUnitRef.current !== unit) {
+      prevUnitRef.current = unit;
+      setEntryWeight(existing != null ? fmtWeight(toDisplayWeight(existing, unit)) : '');
+      return;
+    }
+    if (!hydratedTodayRef.current && entryDate === today && existing != null && entryWeight === '') {
+      hydratedTodayRef.current = true;
+      setEntryWeight(fmtWeight(toDisplayWeight(existing, unit)));
+    }
+  }, [entryDate, entryMap, unit, today, entryWeight]);
 
   // Settings modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -291,18 +307,19 @@ export default function WeightManager() {
 
     let goalProgress = null;
     if (goalKg != null && Number.isFinite(goalKg)) {
-      const totalToLose = start - goalKg;
-      const lost = start - current;
+      const isGainGoal = goalKg > start;
+      const totalSpan = Math.abs(start - goalKg);
+      const achieved = isGainGoal ? current - start : start - current;
       const pct =
-        totalToLose > 0
-          ? Math.max(0, Math.min(100, (lost / totalToLose) * 100))
-          : current <= goalKg
-          ? 100
-          : 0;
-      const remain = current - goalKg;
+        totalSpan > 0
+          ? Math.max(0, Math.min(100, (achieved / totalSpan) * 100))
+          : 100;
+      const remain = isGainGoal ? goalKg - current : current - goalKg;
       const remainTxt =
         remain > 0
           ? `목표까지 ${fmtWeight(toDisplayWeight(remain, unit))} ${u} 남음`
+          : isGainGoal
+          ? `🎉 목표 달성! (+${fmtWeight(toDisplayWeight(-remain, unit))} ${u})`
           : `🎉 목표 달성! (${fmtWeight(toDisplayWeight(-remain, unit))} ${u} 초과 감량)`;
       goalProgress = {
         pct,
@@ -333,6 +350,7 @@ export default function WeightManager() {
   const handleDeleteRow = async (dateStr) => {
     if (!window.confirm(`${dateStr} 기록을 삭제할까요?`)) return;
     await removeWeightByDate(dateStr);
+    if (entryDate === dateStr) setEntryWeight('');
     showToast(`${dateStr} 기록을 삭제했습니다.`, 'info');
   };
 
@@ -461,7 +479,7 @@ export default function WeightManager() {
               inputMode="decimal"
               step="0.1"
               min={unit === 'lb' ? 44 : MIN_WEIGHT_KG}
-              max={unit === 'lb' ? 660 : MAX_WEIGHT_KG}
+              max={unit === 'lb' ? 662 : MAX_WEIGHT_KG}
               className="input"
               placeholder={unit === 'lb' ? '예: 159.6' : '예: 72.4'}
               value={entryWeight}
@@ -662,7 +680,7 @@ export default function WeightManager() {
                   type="number"
                   step="0.1"
                   min={setUnitInput === 'lb' ? 44 : 20}
-                  max={setUnitInput === 'lb' ? 660 : 300}
+                  max={setUnitInput === 'lb' ? 662 : 300}
                   className="input"
                   placeholder={setUnitInput === 'lb' ? '예: 143' : '예: 65'}
                   value={setGoalInput}

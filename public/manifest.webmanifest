@@ -1,7 +1,7 @@
 {
   "name": "마이 라이프 — 일정·메모·체중·AI 관리",
   "short_name": "마이 라이프",
-  "description": "기존 일정관리 JSON 호환 + 메모관리 + 체중관리 + AI 에이전트 연동 PWA",
+  "description": "기존 일정관리 JSON 호환 + 음성 메모관리 + 체중관리 + AI 에이전트 연동 PWA",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -21,6 +21,23 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "일정관리",
+      "short_name": "일정",
+      "url": "./?view=schedule"
+    },
+    {
+      "name": "메모관리 (음성)",
+      "short_name": "메모",
+      "url": "./?view=memo"
+    },
+    {
+      "name": "체중관리",
+      "short_name": "체중",
+      "url": "./?view=weight"
     }
   ]
 }

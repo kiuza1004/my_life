@@ -2,6 +2,16 @@ import React, { useState, useRef, useEffect } from 'react';
 import dayjs from 'dayjs';
 import { useApp } from '../../context/AppContext';
 import { runLocalAiCommand, runGeminiAssistant } from '../../utils/aiAssistant';
+import {
+  buildDailySeries,
+  toDisplayWeight,
+  unitLabel,
+  fmtWeight,
+} from '../../utils/weightUtils';
+import {
+  isSpeechRecognitionSupported,
+  startKoreanRecognition,
+} from '../../utils/voiceMemo';
 
 const QUICK_PROMPTS = [
   '오늘 브리핑',
@@ -37,39 +47,57 @@ export default function AiAssistantSection({ onGoSettings }) {
     schedules,
     memos,
     weights,
+    weightGoal,
     aiLogs,
     today,
     settings,
+    aiMessages,
+    setAiMessages,
     createSchedule,
     editSchedule,
     removeSchedule,
     createMemo,
     addWeight,
+    upsertWeightByDate,
+    showToast,
   } = useApp();
 
   const hasGemini = Boolean(settings.geminiApiKey?.trim());
+  const sttSupported = isSpeechRecognitionSupported();
 
-  const [messages, setMessages] = useState([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: hasGemini
-        ? '🤖 **Gemini AI 비서 모드**가 활성화되어 있습니다. 일정·메모·체중 조회, 등록, 완료 체크를 자연스럽게 요청하세요.'
-        : '🤖 **로컬 AI 비서 (무료 오프라인 모드)**입니다.\n아래 빠른 버튼을 누르거나 자연어로 일정·메모·체중을 입력해 보세요.\n외부 AI 에이전트(Antigravity/Claude MCP)가 수정한 내용도 실시간으로 반영됩니다.',
-      time: dayjs().format('HH:mm'),
-    },
-  ]);
+  const defaultWelcome = {
+    id: 'welcome',
+    role: 'assistant',
+    text: hasGemini
+      ? '🤖 **Gemini AI 비서 모드**가 활성화되어 있습니다. 일정·메모·체중 조회, 등록, 완료 체크를 자연스럽게 요청하세요.'
+      : '🤖 **로컬 AI 비서 (무료 오프라인 모드)**입니다.\n아래 빠른 버튼을 누르거나 자연어/음성으로 일정·메모·체중을 입력해 보세요.\n외부 AI 에이전트(Antigravity/Claude MCP)가 수정한 내용도 실시간으로 반영됩니다.',
+    time: dayjs().format('HH:mm'),
+  };
+
+  const messages = aiMessages && aiMessages.length > 0 ? aiMessages : [defaultWelcome];
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
   const bottomRef = useRef(null);
+  const recRef = useRef(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, busy]);
+  }, [messages.length, busy]);
+
+  useEffect(() => {
+    return () => {
+      recRef.current?.abort();
+    };
+  }, []);
 
   const todaySched = schedules.filter((s) => s.date === today);
   const undoneToday = todaySched.filter((s) => !s.completed).length;
-  const latestWeight = [...weights].sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))[0];
+
+  const unit = weightGoal?.unit === 'lb' ? 'lb' : 'kg';
+  const u = unitLabel(unit);
+  const dailyWeights = buildDailySeries(weights);
+  const latestWeight = dailyWeights[dailyWeights.length - 1] || null;
 
   const handleSend = async (customText) => {
     const prompt = (customText ?? input).trim();
@@ -82,7 +110,7 @@ export default function AiAssistantSection({ onGoSettings }) {
       time: dayjs().format('HH:mm'),
     };
     const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
+    setAiMessages(nextHistory);
     setInput('');
     setBusy(true);
 
@@ -95,6 +123,7 @@ export default function AiAssistantSection({ onGoSettings }) {
         deleteSchedule: removeSchedule,
         createMemo,
         addWeight,
+        upsertWeightByDate,
       },
     };
 
@@ -109,28 +138,57 @@ export default function AiAssistantSection({ onGoSettings }) {
         reply = await runLocalAiCommand(prompt, ctx);
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          text: reply,
-          time: dayjs().format('HH:mm'),
-        },
-      ]);
+      setAiMessages((prev) => {
+        const base = prev && prev.length > 0 ? prev : nextHistory;
+        return [
+          ...base,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: reply,
+            time: dayjs().format('HH:mm'),
+          },
+        ];
+      });
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: 'assistant',
-          text: `⚠️ 오류: ${err.message}\n(설정에서 API 키를 확인하거나 비워두면 무료 로컬 모드로 전환됩니다.)`,
-          time: dayjs().format('HH:mm'),
-        },
-      ]);
+      setAiMessages((prev) => {
+        const base = prev && prev.length > 0 ? prev : nextHistory;
+        return [
+          ...base,
+          {
+            id: `e-${Date.now()}`,
+            role: 'assistant',
+            text: `⚠️ 오류: ${err.message}\n(설정에서 API 키를 확인하거나 비워두면 무료 로컬 모드로 전환됩니다.)`,
+            time: dayjs().format('HH:mm'),
+          },
+        ];
+      });
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleVoiceToggle = () => {
+    if (listening) {
+      recRef.current?.stop();
+      return;
+    }
+    setListening(true);
+    recRef.current = startKoreanRecognition({
+      continuous: false,
+      onInterim: (text) => setInput(text),
+      onFinal: (text) => {
+        setInput(text);
+        handleSend(text);
+      },
+      onError: (msg) => {
+        if (msg) showToast(msg, 'error');
+      },
+      onEnd: () => {
+        setListening(false);
+        recRef.current = null;
+      },
+    });
   };
 
   return (
@@ -145,9 +203,20 @@ export default function AiAssistantSection({ onGoSettings }) {
                 : '무료 로컬 명령 모드 · 외부 MCP 에이전트 실시간 연동'}
             </p>
           </div>
-          <button type="button" className="btn btn-outline btn-sm" onClick={onGoSettings}>
-            ⚙️ AI/MCP 설정
-          </button>
+          <div className="btn-group">
+            {messages.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setAiMessages([defaultWelcome])}
+              >
+                대화 초기화
+              </button>
+            )}
+            <button type="button" className="btn btn-outline btn-sm" onClick={onGoSettings}>
+              ⚙️ AI/MCP 설정
+            </button>
+          </div>
         </div>
 
         <div className="briefing-strip">
@@ -161,7 +230,11 @@ export default function AiAssistantSection({ onGoSettings }) {
           </div>
           <div className="briefing-pill">
             <span>최근 체중</span>
-            <strong>{latestWeight ? `${latestWeight.weight}kg` : '--'}</strong>
+            <strong>
+              {latestWeight
+                ? `${fmtWeight(toDisplayWeight(latestWeight.kg, unit))}${u}`
+                : '--'}
+            </strong>
           </div>
         </div>
       </section>
@@ -205,6 +278,17 @@ export default function AiAssistantSection({ onGoSettings }) {
             handleSend();
           }}
         >
+          {sttSupported && (
+            <button
+              type="button"
+              className={`btn btn-sm ${listening ? 'btn-danger' : 'btn-outline'}`}
+              onClick={handleVoiceToggle}
+              disabled={busy}
+              title="음성으로 명령 입력"
+            >
+              {listening ? '🔴' : '🎙️'}
+            </button>
+          )}
           <input
             type="text"
             className="input flex-1"

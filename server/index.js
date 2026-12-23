@@ -36,6 +36,19 @@ const app = express();
 app.use(cors({ origin: true }));
 app.use(express.json({ limit: '15mb' }));
 
+// Optional API token guard when MY_LIFE_API_TOKEN is configured (for shared/public Wi-Fi)
+const API_TOKEN = (process.env.MY_LIFE_API_TOKEN || '').trim();
+if (API_TOKEN) {
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') return next();
+    const header = req.headers.authorization?.replace(/^Bearer\s+/i, '') || req.headers['x-api-token'];
+    if (header !== API_TOKEN) {
+      return res.status(401).json({ error: '인증 토큰이 유효하지 않습니다.' });
+    }
+    return next();
+  });
+}
+
 // ── SSE real-time client registry ─────────────────────────────────────────
 const sseClients = new Set();
 let lastInternalWriteMs = 0;
@@ -388,6 +401,7 @@ app.post('/api/gist/sync', async (req, res) => {
       ...cfg.gist,
       token: req.body?.token || cfg.gist.token,
       gistId: req.body?.gistId !== undefined ? req.body.gistId : cfg.gist.gistId,
+      filename: req.body?.filename || cfg.gist.filename,
     };
     const localData = loadData();
 

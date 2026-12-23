@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-life-pwa-v1.3.0';
+const CACHE_NAME = 'my-life-pwa-v1.4.0';
 const BASE = new URL('./', self.location.href).pathname;
 const CORE_ASSETS = [
   BASE,

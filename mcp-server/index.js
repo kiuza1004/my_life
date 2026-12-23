@@ -21,6 +21,7 @@ import {
   updateMemoRecord,
   deleteMemoRecord,
   addWeightRecord,
+  upsertWeightByDateRecord,
   updateWeightRecord,
   deleteWeightRecord,
   updateWeightGoalRecord,
@@ -249,12 +250,13 @@ const TOOLS = [
   },
   {
     name: 'update_weight_goal',
-    description: '목표 체중(kg)과 키(cm)를 설정합니다.',
+    description: '목표 체중(kg), 키(cm), 표시 단위(kg/lb)를 설정합니다.',
     inputSchema: {
       type: 'object',
       properties: {
-        targetWeight: { type: 'number', description: '목표 체중 (kg)' },
+        targetWeight: { type: 'number', description: '목표 체중 (kg 기준)' },
         heightCm: { type: 'number', description: '키 (cm)' },
+        unit: { type: 'string', enum: ['kg', 'lb'], description: '표시 단위' },
       },
     },
   },
@@ -410,7 +412,7 @@ const executeTool = async (name, args = {}) => {
       };
     }
     case 'add_weight': {
-      const created = addWeightRecord(
+      const created = upsertWeightByDateRecord(
         {
           date: args.date || dayjs().format('YYYY-MM-DD'),
           time: args.time || dayjs().format('HH:mm'),

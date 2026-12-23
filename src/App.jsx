@@ -32,12 +32,17 @@ function MainApp() {
     serverOnline,
     settings,
     ringingAlarm,
+    alarmQueueCount,
     dismissAlarm,
     editSchedule,
     toast,
   } = useApp();
 
-  const [activeView, setActiveView] = useState('home');
+  const [activeView, setActiveView] = useState(() => {
+    if (typeof window === 'undefined') return 'home';
+    const v = new URLSearchParams(window.location.search).get('view');
+    return VIEW_TITLES[v] ? v : 'home';
+  });
 
   // Schedule accordion states (matching original scheduleapp UX)
   const [memoOpen, setMemoOpen] = useState(true);
@@ -106,15 +111,19 @@ function MainApp() {
             <span className="app-title">{VIEW_TITLES[activeView] || '마이 라이프'}</span>
             {activeView === 'home' && (
               <span
-                className={`sync-pill ${serverOnline || settings.gistToken ? 'online' : 'offline'}`}
+                className={`sync-pill ${
+                  serverOnline || (settings.gistAutoSync && settings.gistToken) ? 'online' : 'offline'
+                }`}
                 onClick={() => setActiveView('settings')}
                 title="동기화 설정 보기"
               >
                 <span className="sync-dot" />
                 {serverOnline
                   ? 'AI 실시간 연동'
+                  : settings.gistAutoSync && settings.gistToken
+                  ? 'Gist 자동동기화'
                   : settings.gistToken
-                  ? 'Gist 클라우드'
+                  ? 'Gist 수동 준비'
                   : '웹 로컬 저장'}
               </span>
             )}
@@ -203,7 +212,9 @@ function MainApp() {
         <div className="modal-overlay" role="dialog" aria-modal="true">
           <div className="alarm-modal">
             <div className="alarm-modal-icon">🔔</div>
-            <h3 className="alarm-modal-title">일정 알림</h3>
+            <h3 className="alarm-modal-title">
+              일정 알림{alarmQueueCount > 1 ? ` (대기 ${alarmQueueCount}건)` : ''}
+            </h3>
             <div className="alarm-modal-time">
               {ringingAlarm.date} · {ringingAlarm.alarmTime}
             </div>

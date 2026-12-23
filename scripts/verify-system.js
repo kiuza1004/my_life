@@ -79,8 +79,15 @@ try {
   assert(lunar && lunar.includes('.'), `음력 변환 실패: ${lunar}`);
   const holidays2026 = getHolidaysForYear(2026);
   assert.strictEqual(holidays2026.get('2026-01-01'), '신정');
+  assert.strictEqual(holidays2026.get('2026-08-17'), '대체공휴일');
+  assert.strictEqual(holidays2026.get('2026-10-05'), '대체공휴일');
   assert.strictEqual(holidays2026.get('2026-12-25'), '성탄절');
-  pass(`음력(${lunar}) 및 2026 공휴일(${holidays2026.size}일) 계산 검증`);
+  pass(`음력(${lunar}) 및 2026 공휴일·대체공휴일(${holidays2026.size}일) 계산 검증`);
+
+  const autoWeightCsv = parseCSVContent('date,weight_kg\n2026-12-20,73.5\n2026-12-21,73.1\n');
+  assert.strictEqual(autoWeightCsv.weights.length, 2);
+  assert.strictEqual(autoWeightCsv.weights[1].weight, 73.1);
+  pass('통합 CSV에서 line_chart 형식(date,weight_kg) 자동 인식 검증');
 
   const { parseVoiceMemoRegistration, queryMemosByVoice } = await import('../src/utils/voiceMemo.js');
   const voiceReg = parseVoiceMemoRegistration('업무 메모 제목 주간보고 내용 금요일 오후 3시 팀장님 보고 태그 보고서 주간');
@@ -97,6 +104,8 @@ try {
   const sampleMemos = [
     { id: 'm1', title: '장보기', content: '우유 계란 사과', category: '개인', tags: ['마트'], pinned: false, checklist: [], updatedAt: '2026-12-23T01:00:00Z' },
     { id: 'm2', title: '주간보고', content: '팀장님 보고서 제출', category: '업무', tags: ['보고서'], pinned: true, checklist: [], updatedAt: '2026-12-23T02:00:00Z' },
+    { id: 'm3', title: '치과 스케일링', content: '오후 3시 예약', category: '건강', tags: [], pinned: false, checklist: [], updatedAt: '2026-12-23T03:00:00Z' },
+    { id: 'm4', title: '업무 미팅 준비', content: '발표 자료 확인', category: '일반', tags: [], pinned: false, checklist: [], updatedAt: '2026-12-23T04:00:00Z' },
   ];
   const q1 = queryMemosByVoice('장보기 메모 찾아줘', sampleMemos);
   assert.strictEqual(q1.matches.length, 1);
@@ -105,6 +114,11 @@ try {
   assert.strictEqual(q2.matches.length, 1);
   assert.strictEqual(q2.matches[0].id, 'm2');
   assert(q2.speechText.includes('주간보고'), '음성 응답 문장 누락');
+  const q3 = queryMemosByVoice('치과 메모 찾아줘', sampleMemos);
+  assert.strictEqual(q3.matches.length, 1);
+  assert.strictEqual(q3.matches[0].id, 'm3');
+  const q4 = queryMemosByVoice('업무 미팅 메모 찾아줘', sampleMemos);
+  assert(q4.matches.some((m) => m.id === 'm4'), '일반 카테고리의 업무 미팅 메모 누락');
   pass('음성 메모 말로 등록/말로 조회 파서 검증');
 
   const {
@@ -215,7 +229,7 @@ try {
       for (const line of lines) {
         if (line.trim()) responses.push(JSON.parse(line));
       }
-      if (responses.length >= 6) {
+      if (responses.length >= 7) {
         child.kill();
         resolve(responses);
       }
@@ -228,8 +242,9 @@ try {
       { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
       { jsonrpc: '2.0', id: 3, method: 'resources/list', params: {} },
       { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_schedule', arguments: { date: '2026-12-25', memo: 'MCP 에이전트 일정 테스트', alarmTime: '10:00' } } },
-      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'add_weight', arguments: { weight: 71.9, memo: 'MCP 기록' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'add_weight', arguments: { date: '2026-12-23', weight: 71.9, memo: 'MCP 기록' } } },
       { jsonrpc: '2.0', id: 6, method: 'resources/read', params: { uri: 'mylife://briefing/today' } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_weights', arguments: { limit: 10 } } },
     ];
     for (const r of requests) {
       child.stdin.write(JSON.stringify(r) + '\n');
@@ -237,7 +252,7 @@ try {
 
     setTimeout(() => {
       child.kill();
-      reject(new Error(`MCP 응답 타임아웃 (수신: ${responses.length}/6)`));
+      reject(new Error(`MCP 응답 타임아웃 (수신: ${responses.length}/7)`));
     }, 5000);
   }).then((responses) => {
     const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
@@ -247,6 +262,8 @@ try {
     assert(!byId[4].result.isError, 'MCP create_schedule 실패');
     assert(!byId[5].result.isError, 'MCP add_weight 실패');
     assert(byId[6].result.contents[0].text.includes('71.9'), 'MCP briefing 리소스 반영 누락');
+    const wList = JSON.parse(byId[7].result.content[0].text);
+    assert.strictEqual(wList.count, 1, 'MCP add_weight 동일 날짜 덮어쓰기 실패');
     pass(`MCP stdio 서버 검증 완료 (${byId[2].result.tools.length}개 도구 + 2개 리소스)`);
   });
 

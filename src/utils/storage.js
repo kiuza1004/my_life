@@ -455,6 +455,17 @@ export const parseCSVContent = (text) => {
     if (trimmed === '=MEMOS=') { mode = 'memos'; headerParsed = false; continue; }
     if (trimmed === '=WEIGHTS=') { mode = 'weights'; headerParsed = false; continue; }
 
+    // Auto-detect line_chart CSV ("date,weight_kg" or "YYYY-MM-DD,72.4")
+    if (mode === null && /^date\s*,\s*weight_kg/i.test(trimmed)) {
+      mode = 'weights';
+      headerParsed = true;
+      continue;
+    }
+    if (mode === null && /^\d{4}-\d{2}-\d{2}\s*,/.test(trimmed)) {
+      mode = 'weights';
+      headerParsed = true;
+    }
+
     if (!headerParsed) { headerParsed = true; continue; }
 
     const cols = parseCsvRow(trimmed);
@@ -489,16 +500,32 @@ export const parseCSVContent = (text) => {
         tags: tags ? tags.split('|').filter(Boolean) : [],
         pinned: pinned === 'Y',
       });
-    } else if (mode === 'weights' && cols.length >= 3) {
-      const [date, time, weight, bodyFat, memo] = cols;
-      if (!date || !weight) continue;
-      weights.push({
-        date,
-        time: time || '08:00',
-        weight: Number(weight),
-        bodyFat: bodyFat ? Number(bodyFat) : null,
-        memo: memo || '',
-      });
+    } else if (mode === 'weights' && cols.length >= 2) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cols[0])) {
+        if (cols.length >= 3 && /^\d{1,2}:\d{2}/.test(cols[1])) {
+          const [date, time, weight, bodyFat, memo] = cols;
+          if (Number(weight) > 0) {
+            weights.push({
+              date,
+              time: time || '08:00',
+              weight: Number(weight),
+              bodyFat: bodyFat ? Number(bodyFat) : null,
+              memo: memo || '',
+            });
+          }
+        } else {
+          const kg = Number(cols[1]);
+          if (Number.isFinite(kg) && kg >= 20 && kg <= 300) {
+            weights.push({
+              date: cols[0],
+              time: '08:00',
+              weight: Math.round(kg * 10) / 10,
+              bodyFat: null,
+              memo: '',
+            });
+          }
+        }
+      }
     }
   }
 

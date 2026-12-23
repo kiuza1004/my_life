@@ -1,4 +1,13 @@
 import dayjs from 'dayjs';
+import {
+  buildDailySeries,
+  toDisplayWeight,
+  toStorageKg,
+  unitLabel,
+  fmtWeight,
+  MIN_WEIGHT_KG,
+  MAX_WEIGHT_KG,
+} from './weightUtils';
 
 /**
  * Dual-mode In-App AI Assistant:
@@ -105,17 +114,25 @@ const formatBriefingText = (data, targetDate, days = 7) => {
     lines.push(`\n📌 **고정 메모 (${pinned.length}건)**: ${pinned.map((m) => m.title || m.content.slice(0, 20)).join(', ')}`);
   }
 
-  // Weight summary
-  const sortedW = [...data.weights].sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
-  if (sortedW.length > 0) {
-    const latest = sortedW[0];
-    const prev = sortedW[1];
-    const diff = prev ? Math.round((latest.weight - prev.weight) * 10) / 10 : null;
-    const diffStr = diff != null ? ` (직전 대비 ${diff > 0 ? '+' : ''}${diff}kg)` : '';
-    const goalStr = data.weightGoal?.targetWeight
-      ? ` · 목표까지 ${Math.round((latest.weight - data.weightGoal.targetWeight) * 10) / 10}kg`
-      : '';
-    lines.push(`\n⚖️ **최근 체중**: ${latest.weight}kg (${latest.date})${diffStr}${goalStr}`);
+  // Weight summary (aligned with WeightManager daily series & unit)
+  const unit = data.weightGoal?.unit === 'lb' ? 'lb' : 'kg';
+  const u = unitLabel(unit);
+  const dailySeries = buildDailySeries(data.weights);
+  if (dailySeries.length > 0) {
+    const latest = dailySeries[dailySeries.length - 1];
+    const prev = dailySeries[dailySeries.length - 2];
+    const diff = prev ? latest.kg - prev.kg : null;
+    const diffStr =
+      diff != null
+        ? ` (직전 대비 ${diff > 0 ? '+' : ''}${fmtWeight(toDisplayWeight(diff, unit))}${u})`
+        : '';
+    const goalStr =
+      data.weightGoal?.targetWeight != null
+        ? ` · 목표까지 ${fmtWeight(toDisplayWeight(Math.abs(latest.kg - data.weightGoal.targetWeight), unit))}${u}`
+        : '';
+    lines.push(
+      `\n⚖️ **최근 체중**: ${fmtWeight(toDisplayWeight(latest.kg, unit))}${u} (${latest.date})${diffStr}${goalStr}`
+    );
   }
 
   return lines.join('\n');
@@ -126,32 +143,46 @@ export const runLocalAiCommand = async (prompt, context) => {
   const { data, today, actions } = context;
   const text = prompt.trim();
 
-  // 1. Add weight
-  const weightMatch = text.match(/(?:체중|몸무게)\s*(?:기록|추가|등록|입력)?[:\s]*(\d{2,3}(?:\.\d)?)\s*(?:kg|킬로)?/i)
-    || text.match(/(\d{2,3}(?:\.\d)?)\s*(?:kg|킬로)\s*(?:체중|몸무게)?\s*(?:기록|추가|등록|저장)/i);
+  // 1. Add weight (daily upsert + kg/lb support)
+  const weightMatch = text.match(/(?:체중|몸무게)\s*(?:기록|추가|등록|입력)?[:\s]*(\d{2,3}(?:\.\d)?)\s*(kg|킬로|lb|파운드)?/i)
+    || text.match(/(\d{2,3}(?:\.\d)?)\s*(kg|킬로|lb|파운드)\s*(?:체중|몸무게)?\s*(?:기록|추가|등록|저장)?/i);
   if (weightMatch) {
-    const kg = Number(weightMatch[1]);
+    const rawVal = Number(weightMatch[1]);
+    const unitToken = (weightMatch[2] || '').toLowerCase();
+    const userUnit = data.weightGoal?.unit === 'lb' ? 'lb' : 'kg';
+    const inputUnit = /(lb|파운드)/.test(unitToken)
+      ? 'lb'
+      : /(kg|킬로)/.test(unitToken)
+      ? 'kg'
+      : userUnit;
+    const kg = toStorageKg(rawVal, inputUnit);
+    if (!Number.isFinite(kg) || kg < MIN_WEIGHT_KG || kg > MAX_WEIGHT_KG) {
+      return `⚖️ 체중 범위(20~300kg)를 벗어났습니다: ${rawVal}${inputUnit}`;
+    }
     const date = parseKoreanDate(text, today) || today;
-    const fatMatch = text.match(/체지방\s*(\d{1,2}(?:\.\d)?)\s*%?/);
-    const bodyFat = fatMatch ? Number(fatMatch[1]) : null;
-    const created = await actions.addWeight(
-      { date, time: dayjs().format('HH:mm'), weight: kg, bodyFat, memo: 'AI 빠른 기록' },
-      'local-ai'
-    );
-    return `⚖️ **체중 기록 완료**\n• 날짜: ${created.date}\n• 체중: ${created.weight}kg${bodyFat ? `\n• 체지방: ${bodyFat}%` : ''}`;
+    const saved = actions.upsertWeightByDate
+      ? await actions.upsertWeightByDate(date, kg, 'local-ai')
+      : await actions.addWeight({ date, time: dayjs().format('HH:mm'), weight: kg, memo: 'AI 빠른 기록' }, 'local-ai');
+    const dispU = unitLabel(userUnit);
+    return `⚖️ **체중 기록 완료**\n• 날짜: ${saved.date}\n• 체중: ${fmtWeight(toDisplayWeight(saved.weight, userUnit))} ${dispU}`;
   }
 
-  // 2. Weight summary
+  // 2. Weight summary (aligned with WeightManager stats)
   if (/(?:체중|몸무게).*(?:통계|추이|분석|현황|알려|보여|얼마)/.test(text)) {
-    const sorted = [...data.weights].sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
-    if (sorted.length === 0) return '⚖️ 아직 기록된 체중 데이터가 없습니다. 예: "오늘 몸무게 72.5kg 기록해줘"';
-    const latest = sorted[0];
-    const recent30 = sorted.slice(0, 30);
-    const avg = Math.round((recent30.reduce((s, w) => s + w.weight, 0) / recent30.length) * 10) / 10;
-    const min = Math.min(...recent30.map((w) => w.weight));
-    const max = Math.max(...recent30.map((w) => w.weight));
-    return `⚖️ **체중 통계 (최근 ${recent30.length}회)**\n• 최근 체중: **${latest.weight}kg** (${latest.date})\n• 평균: ${avg}kg / 최저: ${min}kg / 최고: ${max}kg${
-      data.weightGoal?.targetWeight ? `\n• 목표 체중: ${data.weightGoal.targetWeight}kg (차이 ${Math.round((latest.weight - data.weightGoal.targetWeight) * 10) / 10}kg)` : ''
+    const unit = data.weightGoal?.unit === 'lb' ? 'lb' : 'kg';
+    const u = unitLabel(unit);
+    const series = buildDailySeries(data.weights);
+    if (series.length === 0) return '⚖️ 아직 기록된 체중 데이터가 없습니다. 예: "오늘 몸무게 72.5kg 기록해줘"';
+    const start = series[0];
+    const latest = series[series.length - 1];
+    const delta = latest.kg - start.kg;
+    const min = Math.min(...series.map((p) => p.kg));
+    const last7 = series.slice(-7);
+    const avg7 = last7.reduce((s, p) => s + p.kg, 0) / last7.length;
+    return `⚖️ **체중 통계 (${series.length}일 기록)**\n• 현재 체중: **${fmtWeight(toDisplayWeight(latest.kg, unit))} ${u}** (${latest.date})\n• 시작: ${fmtWeight(toDisplayWeight(start.kg, unit))} ${u} / 변화: ${delta > 0 ? '+' : ''}${fmtWeight(toDisplayWeight(delta, unit))} ${u}\n• 최저: ${fmtWeight(toDisplayWeight(min, unit))} ${u} / 7일 평균: ${fmtWeight(toDisplayWeight(avg7, unit))} ${u}${
+      data.weightGoal?.targetWeight != null
+        ? `\n• 목표 체중: ${fmtWeight(toDisplayWeight(data.weightGoal.targetWeight, unit))} ${u}`
+        : ''
     }`;
   }
 
@@ -438,16 +469,20 @@ const executeClientTool = async (name, args = {}, context) => {
       };
     }
     case 'add_weight': {
-      const created = await actions.addWeight(
-        {
-          date: args.date || today,
-          time: dayjs().format('HH:mm'),
-          weight: Number(args.weight),
-          bodyFat: args.bodyFat ?? null,
-          memo: args.memo || '',
-        },
-        'gemini-ai'
-      );
+      const dateStr = args.date || today;
+      const kg = Math.round(Number(args.weight) * 10) / 10;
+      const created = actions.upsertWeightByDate
+        ? await actions.upsertWeightByDate(dateStr, kg, 'gemini-ai')
+        : await actions.addWeight(
+            {
+              date: dateStr,
+              time: dayjs().format('HH:mm'),
+              weight: kg,
+              bodyFat: args.bodyFat ?? null,
+              memo: args.memo || '',
+            },
+            'gemini-ai'
+          );
       return { created };
     }
     default:

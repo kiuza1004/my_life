@@ -87,6 +87,24 @@ export default function SyncSettingsSection() {
     showToast('GitHub Gist 동기화 설정을 저장했습니다.', 'success');
   };
 
+  const handleClearGistToken = async () => {
+    setGistToken('');
+    setGistAutoSync(false);
+    updateSettings({ gistToken: '', gistAutoSync: false });
+    if (serverOnline) {
+      const base = (settings.serverUrl || '').trim().replace(/\/$/, '');
+      try {
+        const res = await fetch(`${base}/api/gist/config`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: false, clearToken: true, autoPush: false }),
+        });
+        if (res.ok) setServerGistInfo(await res.json());
+      } catch {}
+    }
+    showToast('Gist 토큰을 삭제했습니다.', 'info');
+  };
+
   const handleRunGistSync = async () => {
     setSyncingGist(true);
     try {
@@ -250,6 +268,15 @@ export default function SyncSettingsSection() {
             <button type="button" className="btn btn-outline btn-sm" onClick={handleSaveGist}>
               설정 저장
             </button>
+            {(gistToken.trim() || serverGistInfo?.hasToken) && (
+              <button
+                type="button"
+                className="btn btn-outline-danger btn-sm"
+                onClick={handleClearGistToken}
+              >
+                토큰 삭제
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-sm flex-1"

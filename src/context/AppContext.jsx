@@ -20,17 +20,19 @@ import {
 const AppContext = createContext(null);
 
 export const AppProvider = ({ children }) => {
-  const today = dayjs().format('YYYY-MM-DD');
+  const [today, setToday] = useState(() => dayjs().format('YYYY-MM-DD'));
 
   const [data, setData] = useState(() => loadLocalData());
   const [settings, setSettingsState] = useState(() => loadClientSettings());
-  const [selectedDate, setSelectedDate] = useState(today);
+  const [selectedDate, setSelectedDate] = useState(() => dayjs().format('YYYY-MM-DD'));
   const [currentMonth, setCurrentMonth] = useState(() => dayjs());
   const [serverOnline, setServerOnline] = useState(false);
   const [syncStatus, setSyncStatus] = useState('확인 중...');
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
-  const [ringingAlarm, setRingingAlarm] = useState(null);
+  const [alarmQueue, setAlarmQueue] = useState([]);
+  const ringingAlarm = alarmQueue[0] || null;
   const [toast, setToast] = useState(null);
+  const [aiMessages, setAiMessages] = useState(null);
 
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -161,13 +163,17 @@ export const AppProvider = ({ children }) => {
       setSyncStatus('로컬 서버 연결됨 (실시간)');
       setLastSyncedAt(new Date().toISOString());
 
-      const localCount =
-        dataRef.current.schedules.length +
-        dataRef.current.memos.length +
-        dataRef.current.weights.length;
-      const remoteCount =
-        remote.schedules.length + remote.memos.length + remote.weights.length;
-      if (localCount > remoteCount) {
+      const localTs = Date.parse(dataRef.current.updatedAt || 0) || 0;
+      const remoteTs = Date.parse(remote.updatedAt || 0) || 0;
+      const hasLocalOnlyChanges =
+        localTs > remoteTs ||
+        Object.keys(merged.deletedIds || {}).length > Object.keys(remote.deletedIds || {}).length ||
+        merged.schedules.length !== remote.schedules.length ||
+        merged.anniversaries.length !== remote.anniversaries.length ||
+        merged.memos.length !== remote.memos.length ||
+        merged.weights.length !== remote.weights.length;
+
+      if (hasLocalOnlyChanges) {
         await fetch(`${base}/api/data`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -183,14 +189,38 @@ export const AppProvider = ({ children }) => {
     }
   }, [apiBase, probeLocalServer, showToast]);
 
-  // Initial pull + SSE real-time subscription (only when local sync server is reachable!)
+  // Keep `today` accurate across midnight rollover and background resume
+  useEffect(() => {
+    const syncToday = () => {
+      const nextToday = dayjs().format('YYYY-MM-DD');
+      setToday((prev) => {
+        if (prev !== nextToday) {
+          setSelectedDate((sel) => (sel === prev ? nextToday : sel));
+          return nextToday;
+        }
+        return prev;
+      });
+    };
+    const timer = setInterval(syncToday, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncToday();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', syncToday);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', syncToday);
+    };
+  }, []);
+
+  // Initial pull + SSE real-time subscription (single health probe)
   useEffect(() => {
     let es = null;
     let closed = false;
 
     const init = async () => {
-      const reachable = await probeLocalServer();
-      await pullFromServer(true);
+      const reachable = await pullFromServer(true);
       if (closed || !reachable || typeof EventSource === 'undefined') return;
       const base = apiBase();
       try {
@@ -226,30 +256,39 @@ export const AppProvider = ({ children }) => {
       closed = true;
       if (es) es.close();
     };
-  }, [settings.serverUrl, probeLocalServer, pullFromServer, apiBase, showToast]);
+  }, [settings.serverUrl, pullFromServer, apiBase, showToast]);
 
-  // Web alarm ticker (checks every 10 seconds while app tab is open)
+  // Web alarm ticker (checks every 10 seconds while app tab is open; queues simultaneous alarms)
   useEffect(() => {
     const checkAlarms = () => {
       const nowMs = Date.now();
+      const triggered = [];
       for (const s of dataRef.current.schedules) {
         if (!s.alarmEnabled || !s.alarmTime || s.completed) continue;
         const triggerMs = computeAlarmTriggerMs(s);
         if (!triggerMs) continue;
         const key = `${s.id}:${triggerMs}`;
         if (firedAlarmsRef.current.has(key)) continue;
-        // Trigger if within [0, 60s] past scheduled time
         if (nowMs >= triggerMs && nowMs - triggerMs <= 60000) {
           firedAlarmsRef.current.add(key);
-          setRingingAlarm(s);
-          playAlarmProfile({
-            alarmSound: s.alarmSound || 'default',
-            alarmType: s.alarmType || 'both',
-            customSoundUri: s.customSoundUri || null,
-            loop: true,
-          });
+          triggered.push(s);
           showWebNotification('📅 일정 알림', `${s.date} ${s.alarmTime} — ${s.memo}`);
         }
+      }
+      if (triggered.length > 0) {
+        setAlarmQueue((prev) => {
+          const next = [...prev, ...triggered];
+          if (prev.length === 0) {
+            const first = next[0];
+            playAlarmProfile({
+              alarmSound: first.alarmSound || 'default',
+              alarmType: first.alarmType || 'both',
+              customSoundUri: first.customSoundUri || null,
+              loop: true,
+            });
+          }
+          return next;
+        });
       }
     };
     const timer = setInterval(checkAlarms, 10000);
@@ -258,7 +297,19 @@ export const AppProvider = ({ children }) => {
 
   const dismissAlarm = useCallback(() => {
     stopAlarmSound();
-    setRingingAlarm(null);
+    setAlarmQueue((prev) => {
+      const rest = prev.slice(1);
+      if (rest.length > 0) {
+        const nextAlarm = rest[0];
+        playAlarmProfile({
+          alarmSound: nextAlarm.alarmSound || 'default',
+          alarmType: nextAlarm.alarmType || 'both',
+          customSoundUri: nextAlarm.customSoundUri || null,
+          loop: true,
+        });
+      }
+      return rest;
+    });
   }, []);
 
   // Helper to mutate local state immediately and sync in background
@@ -622,6 +673,16 @@ export const AppProvider = ({ children }) => {
       const impWeights = parsed.weights || [];
 
       if (mode === 'replace') {
+        const replacedDeleted = { ...(dataRef.current.deletedIds || {}) };
+        for (const s of dataRef.current.schedules) replacedDeleted[s.id] = now;
+        for (const a of dataRef.current.anniversaries) replacedDeleted[a.id] = now;
+        if (impMemos.length > 0) {
+          for (const m of dataRef.current.memos) replacedDeleted[m.id] = now;
+        }
+        if (impWeights.length > 0) {
+          for (const w of dataRef.current.weights) replacedDeleted[w.id] = now;
+        }
+
         const next = normalizeData({
           version: 1,
           exportedAt: now,
@@ -635,6 +696,7 @@ export const AppProvider = ({ children }) => {
             ? impWeights.map((w) => ({ ...w, id: generateId(), createdAt: now, updatedAt: now }))
             : dataRef.current.weights,
           weightGoal: parsed.weightGoal || dataRef.current.weightGoal,
+          deletedIds: replacedDeleted,
           aiLogs: dataRef.current.aiLogs,
         });
         saveLocalData(next);
@@ -701,6 +763,7 @@ export const AppProvider = ({ children }) => {
             direction: 'sync',
             token: cfg.token || undefined,
             gistId: cfg.gistId,
+            filename: cfg.filename || 'my_life_data.json',
           }),
         });
         const json = await res.json();
@@ -819,9 +882,12 @@ export const AppProvider = ({ children }) => {
         pullFromServer,
         syncGistNow,
         ringingAlarm,
+        alarmQueueCount: alarmQueue.length,
         dismissAlarm,
         toast,
         showToast,
+        aiMessages,
+        setAiMessages,
         createSchedule,
         editSchedule,
         removeSchedule,
