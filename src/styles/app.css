@@ -1814,6 +1814,159 @@ button, input, select, textarea {
   justify-content: flex-end;
 }
 
+/* ── Voice Memo Panel (말로 등록 / 말로 조회) ── */
+.voice-memo-card {
+  border: 1px solid #D5E4F7;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F7FAFF 100%);
+}
+
+.voice-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.voice-action-btn {
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.15s ease;
+}
+
+.voice-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.voice-action-btn.register {
+  background: #E8F2FF;
+  border-color: #B8D6FA;
+  color: #1A5296;
+}
+
+.voice-action-btn.register:hover:not(:disabled) {
+  background: #DCEBFF;
+  transform: translateY(-1px);
+}
+
+.voice-action-btn.query {
+  background: #E8F7F2;
+  border-color: #B2E4D4;
+  color: #136B53;
+}
+
+.voice-action-btn.query:hover:not(:disabled) {
+  background: #D9F2EA;
+  transform: translateY(-1px);
+}
+
+.voice-action-btn.listening {
+  background: #FFEBEE !important;
+  border-color: #EF5350 !important;
+  color: #C62828 !important;
+  box-shadow: 0 0 0 3px rgba(239, 83, 80, 0.22);
+}
+
+.voice-action-icon {
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.voice-action-label {
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.voice-action-hint {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.voice-options-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.voice-live-box {
+  background: #FFF5F5;
+  border: 1px solid #FFCDD2;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.voice-live-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #C62828;
+}
+
+.voice-live-header strong {
+  flex: 1;
+}
+
+.voice-pulse-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #E53935;
+  animation: voicePulse 1s infinite ease-in-out;
+}
+
+@keyframes voicePulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.45; }
+}
+
+.voice-live-text {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #222;
+  min-height: 20px;
+}
+
+.voice-result-box {
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  background: #F1F7FF;
+  border: 1px solid #C8DEFA;
+}
+
+.voice-result-box.query {
+  background: #EFFAF6;
+  border-color: #B7E4D5;
+}
+
+.voice-result-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.voice-heard {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.voice-result-body {
+  margin-top: 5px;
+  color: #1E293B;
+}
+
 .toast-success { background: #2E7D32; }
 .toast-warn { background: #E65100; }
 .toast-error { background: #C62828; }

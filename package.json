@@ -1,6 +1,6 @@
 {
   "name": "my-life-manager",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "일정관리 · 메모관리 · 체중관리 + AI 에이전트 연동 PWA 웹앱",

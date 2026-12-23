@@ -82,6 +82,31 @@ try {
   assert.strictEqual(holidays2026.get('2026-12-25'), '성탄절');
   pass(`음력(${lunar}) 및 2026 공휴일(${holidays2026.size}일) 계산 검증`);
 
+  const { parseVoiceMemoRegistration, queryMemosByVoice } = await import('../src/utils/voiceMemo.js');
+  const voiceReg = parseVoiceMemoRegistration('업무 메모 제목 주간보고 내용 금요일 오후 3시 팀장님 보고 태그 보고서 주간');
+  assert.strictEqual(voiceReg.category, '업무');
+  assert.strictEqual(voiceReg.title, '주간보고');
+  assert.strictEqual(voiceReg.content, '금요일 오후 3시 팀장님 보고');
+  assert(voiceReg.tags.includes('보고서'), '음성 태그 누락');
+
+  const voicePin = parseVoiceMemoRegistration('고정 건강 메모 비타민 매일 아침 먹기 저장해줘');
+  assert.strictEqual(voicePin.pinned, true);
+  assert.strictEqual(voicePin.category, '건강');
+  assert(voicePin.content.includes('비타민'), '음성 내용 누락');
+
+  const sampleMemos = [
+    { id: 'm1', title: '장보기', content: '우유 계란 사과', category: '개인', tags: ['마트'], pinned: false, checklist: [], updatedAt: '2026-12-23T01:00:00Z' },
+    { id: 'm2', title: '주간보고', content: '팀장님 보고서 제출', category: '업무', tags: ['보고서'], pinned: true, checklist: [], updatedAt: '2026-12-23T02:00:00Z' },
+  ];
+  const q1 = queryMemosByVoice('장보기 메모 찾아줘', sampleMemos);
+  assert.strictEqual(q1.matches.length, 1);
+  assert.strictEqual(q1.matches[0].id, 'm1');
+  const q2 = queryMemosByVoice('고정 업무 메모 알려줘', sampleMemos);
+  assert.strictEqual(q2.matches.length, 1);
+  assert.strictEqual(q2.matches[0].id, 'm2');
+  assert(q2.speechText.includes('주간보고'), '음성 응답 문장 누락');
+  pass('음성 메모 말로 등록/말로 조회 파서 검증');
+
   console.log('\n=== 3. 로컬 REST API + 동기화 서버 검증 ===');
   const { startServer } = await import('../server/index.js');
   const TEST_PORT = 34567;

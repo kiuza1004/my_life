@@ -1,7 +1,16 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import dayjs from 'dayjs';
 import { useApp } from '../../context/AppContext';
 import { generateId } from '../../utils/storage';
+import {
+  isSpeechRecognitionSupported,
+  isSpeechSynthesisSupported,
+  startKoreanRecognition,
+  speakKorean,
+  stopSpeaking,
+  parseVoiceMemoRegistration,
+  queryMemosByVoice,
+} from '../../utils/voiceMemo';
 
 const CATEGORIES = ['전체', '일반', '업무', '개인', '아이디어', '할일', '건강'];
 const EDIT_CATEGORIES = CATEGORIES.filter((c) => c !== '전체');
@@ -30,6 +39,128 @@ export default function MemoManager({ onSendToSchedule }) {
   const [color, setColor] = useState('#FFFFFF');
   const [checklist, setChecklist] = useState([]);
   const [newCheckText, setNewCheckText] = useState('');
+
+  // ── 말로 등록 / 말로 조회 상태 ─────────────────────────────────────────
+  const sttSupported = isSpeechRecognitionSupported();
+  const ttsSupported = isSpeechSynthesisSupported();
+  const [voiceMode, setVoiceMode] = useState(null); // null | 'register' | 'query'
+  const [interimText, setInterimText] = useState('');
+  const [autoSaveVoice, setAutoSaveVoice] = useState(true);
+  const [voiceReadout, setVoiceReadout] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState(null);
+  const [voiceQueryResult, setVoiceQueryResult] = useState(null);
+
+  const recognitionRef = useRef(null);
+  const memosRef = useRef(memos);
+  memosRef.current = memos;
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+      stopSpeaking();
+    };
+  }, []);
+
+  const readAloud = (text) => {
+    if (!voiceReadout || !ttsSupported || !text) return;
+    speakKorean(text, {
+      onStart: () => setIsSpeaking(true),
+      onEnd: () => setIsSpeaking(false),
+    });
+  };
+
+  const stopVoiceListening = () => {
+    recognitionRef.current?.stop();
+  };
+
+  const startVoiceAction = (mode) => {
+    if (voiceMode === mode) {
+      stopVoiceListening();
+      return;
+    }
+    if (voiceMode) {
+      recognitionRef.current?.abort();
+    }
+    stopSpeaking();
+    setIsSpeaking(false);
+    setInterimText('');
+    setVoiceMode(mode);
+
+    recognitionRef.current = startKoreanRecognition({
+      onInterim: (text) => setInterimText(text),
+      onFinal: async (transcript) => {
+        setInterimText('');
+        if (mode === 'register') {
+          const parsed = parseVoiceMemoRegistration(transcript);
+          if (!parsed) return;
+
+          if (autoSaveVoice) {
+            const saved = await createMemo({
+              title: parsed.title,
+              content: parsed.content,
+              category: parsed.category,
+              tags: parsed.tags,
+              pinned: parsed.pinned,
+              color: parsed.color,
+              checklist: parsed.checklist,
+            });
+            setVoiceQueryResult(null);
+            const speech = `${parsed.category !== '일반' ? `${parsed.category} 카테고리 ` : ''}${parsed.title} 메모를 등록했습니다.`;
+            setVoiceFeedback({
+              type: 'register',
+              transcript,
+              memo: saved,
+              speechText: speech,
+            });
+            showToast('🎙️ 말로 메모를 등록했습니다.', 'success');
+            readAloud(speech);
+          } else {
+            setEditingId(null);
+            setTitle(parsed.title);
+            setContent(parsed.content);
+            setCategory(parsed.category);
+            setTagInput(parsed.tags.join(', '));
+            setPinned(parsed.pinned);
+            setColor('#FFFFFF');
+            setChecklist([]);
+            setEditorOpen(true);
+            setVoiceFeedback({
+              type: 'draft',
+              transcript,
+              speechText: '음성 내용이 입력창에 채워졌습니다. 확인 후 저장해 주세요.',
+            });
+            showToast('음성 내용을 입력창에 채웠습니다. 확인 후 저장하세요.', 'info');
+          }
+        } else if (mode === 'query') {
+          const result = queryMemosByVoice(transcript, memosRef.current);
+          setVoiceQueryResult(result);
+          setVoiceFeedback({
+            type: 'query',
+            transcript,
+            filterLabel: result.filterLabel,
+            count: result.matches.length,
+            speechText: result.speechText,
+          });
+          showToast(
+            result.matches.length > 0
+              ? `🗣️ 메모 ${result.matches.length}건을 찾았습니다.`
+              : '일치하는 메모가 없습니다.',
+            result.matches.length > 0 ? 'success' : 'warn'
+          );
+          readAloud(result.speechText);
+        }
+      },
+      onError: (msg) => {
+        if (msg) showToast(msg, 'error');
+      },
+      onEnd: () => {
+        setVoiceMode(null);
+        setInterimText('');
+        recognitionRef.current = null;
+      },
+    });
+  };
 
   const resetForm = () => {
     setEditingId(null);
@@ -115,6 +246,7 @@ export default function MemoManager({ onSendToSchedule }) {
     if (!window.confirm(`"${memoItem.title || '이 메모'}"를 삭제하시겠습니까?`)) return;
     await removeMemo(memoItem.id);
     if (editingId === memoItem.id) resetForm();
+    if (voiceFeedback?.memo?.id === memoItem.id) setVoiceFeedback(null);
     showToast('메모를 삭제했습니다.', 'info');
   };
 
@@ -133,7 +265,29 @@ export default function MemoManager({ onSendToSchedule }) {
     onSendToSchedule?.(today);
   };
 
+  const handleReadMemoCard = (memoItem) => {
+    const parts = [memoItem.title, memoItem.content !== memoItem.title ? memoItem.content : ''].filter(Boolean);
+    if ((memoItem.checklist || []).length > 0) {
+      parts.push(`체크리스트: ${memoItem.checklist.map((c) => c.text).join(', ')}`);
+    }
+    speakKorean(parts.join('. '), {
+      onStart: () => setIsSpeaking(true),
+      onEnd: () => setIsSpeaking(false),
+    });
+  };
+
   const filteredMemos = useMemo(() => {
+    if (voiceQueryResult) {
+      // Keep live state synchronized even if user checks/edits/deletes a matched memo
+      const matchedIds = new Set(voiceQueryResult.matches.map((m) => m.id));
+      return memos
+        .filter((m) => matchedIds.has(m.id))
+        .sort((a, b) => {
+          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+          return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+        });
+    }
+
     const kw = search.trim().toLowerCase();
     return [...memos]
       .filter((m) => {
@@ -150,18 +304,197 @@ export default function MemoManager({ onSendToSchedule }) {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
-  }, [memos, activeCategory, search]);
+  }, [memos, activeCategory, search, voiceQueryResult]);
 
   return (
     <div className="module-stack">
+      {/* 말로 등록 / 말로 조회 패널 */}
+      <section className="card voice-memo-card">
+        <div className="card-top-row mb-8">
+          <div>
+            <h2 className="module-title">🎙️ 말로 메모 등록 · 조회</h2>
+            <p className="module-sub">
+              {sttSupported
+                ? '버튼을 누르고 한국어로 말씀하세요 (무료 브라우저 음성 인식)'
+                : '현재 브라우저는 음성 인식을 지원하지 않습니다 (Chrome/Safari/Edge HTTPS 권장)'}
+            </p>
+          </div>
+          {isSpeaking && (
+            <button
+              type="button"
+              className="btn btn-outline-danger btn-sm"
+              onClick={() => {
+                stopSpeaking();
+                setIsSpeaking(false);
+              }}
+            >
+              ⏹ 읽기 중지
+            </button>
+          )}
+        </div>
+
+        <div className="voice-btn-grid">
+          <button
+            type="button"
+            className={`voice-action-btn register ${voiceMode === 'register' ? 'listening' : ''}`}
+            disabled={!sttSupported}
+            onClick={() => startVoiceAction('register')}
+          >
+            <span className="voice-action-icon">{voiceMode === 'register' ? '🔴' : '🎙️'}</span>
+            <span className="voice-action-label">
+              {voiceMode === 'register' ? '듣는 중... (탭하여 완료)' : '말로 등록'}
+            </span>
+            <span className="voice-action-hint">예: "업무 메모 회의 자료 준비"</span>
+          </button>
+
+          <button
+            type="button"
+            className={`voice-action-btn query ${voiceMode === 'query' ? 'listening' : ''}`}
+            disabled={!sttSupported}
+            onClick={() => startVoiceAction('query')}
+          >
+            <span className="voice-action-icon">{voiceMode === 'query' ? '🔴' : '🗣️'}</span>
+            <span className="voice-action-label">
+              {voiceMode === 'query' ? '듣는 중... (탭하여 검색)' : '말로 조회'}
+            </span>
+            <span className="voice-action-hint">예: "장보기 메모 찾아줘"</span>
+          </button>
+        </div>
+
+        <div className="voice-options-row mt-8">
+          <label className="pin-toggle small">
+            <input
+              type="checkbox"
+              checked={autoSaveVoice}
+              onChange={(e) => setAutoSaveVoice(e.target.checked)}
+            />
+            <span>말하면 즉시 저장</span>
+          </label>
+          {ttsSupported && (
+            <label className="pin-toggle small">
+              <input
+                type="checkbox"
+                checked={voiceReadout}
+                onChange={(e) => setVoiceReadout(e.target.checked)}
+              />
+              <span>🔊 결과 음성으로 읽기</span>
+            </label>
+          )}
+        </div>
+
+        {voiceMode && (
+          <div className="voice-live-box mt-8">
+            <div className="voice-live-header">
+              <span className="voice-pulse-dot" />
+              <strong>
+                {voiceMode === 'register' ? '등록할 메모를 말씀하세요...' : '찾을 메모를 말씀하세요...'}
+              </strong>
+              <button type="button" className="link-btn" onClick={stopVoiceListening}>
+                완료
+              </button>
+            </div>
+            <div className="voice-live-text">
+              {interimText || '음성을 기다리는 중입니다...'}
+            </div>
+          </div>
+        )}
+
+        {voiceFeedback && !voiceMode && (
+          <div className={`voice-result-box mt-8 ${voiceFeedback.type}`}>
+            <div className="voice-result-top">
+              <span className="voice-heard">💬 "{voiceFeedback.transcript}"</span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  setVoiceFeedback(null);
+                  if (voiceFeedback.type === 'query') setVoiceQueryResult(null);
+                }}
+                title="닫기"
+              >
+                ✕
+              </button>
+            </div>
+
+            {voiceFeedback.type === 'register' && voiceFeedback.memo && (
+              <div className="voice-result-body">
+                <div>
+                  ✅ <strong>[{voiceFeedback.memo.category}] {voiceFeedback.memo.title}</strong> 등록됨
+                </div>
+                <div className="btn-group mt-6">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => openEditMemo(voiceFeedback.memo)}
+                  >
+                    ✏️ 수정
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-danger btn-sm"
+                    onClick={async () => {
+                      await removeMemo(voiceFeedback.memo.id);
+                      setVoiceFeedback(null);
+                      showToast('음성 등록을 취소했습니다.', 'info');
+                    }}
+                  >
+                    ↩ 등록 취소
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {voiceFeedback.type === 'query' && (
+              <div className="voice-result-body">
+                <div>
+                  🔍 조건 <strong>{voiceFeedback.filterLabel}</strong> · 검색 결과{' '}
+                  <strong>{voiceFeedback.count}건</strong>
+                </div>
+                <div className="btn-group mt-6">
+                  {ttsSupported && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() =>
+                        speakKorean(voiceFeedback.speechText, {
+                          onStart: () => setIsSpeaking(true),
+                          onEnd: () => setIsSpeaking(false),
+                        })
+                      }
+                    >
+                      🔊 다시 듣기
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      setVoiceQueryResult(null);
+                      setVoiceFeedback(null);
+                    }}
+                  >
+                    전체 메모 보기
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 기존 메모 검색 및 직접 작성 헤더 */}
       <section className="card">
         <div className="card-top-row">
           <div>
-            <h2 className="module-title">🗒️ 메모 관리</h2>
-            <p className="module-sub">총 {memos.length}개의 메모 · AI 에이전트와 실시간 공유</p>
+            <h2 className="module-title">🗒️ 메모 목록</h2>
+            <p className="module-sub">
+              {voiceQueryResult
+                ? `음성 조회 결과 ${filteredMemos.length}건 표시 중`
+                : `총 ${memos.length}개의 메모 · AI 에이전트와 실시간 공유`}
+            </p>
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={openNewMemo}>
-            + 새 메모
+            + 직접 작성
           </button>
         </div>
 
@@ -170,7 +503,10 @@ export default function MemoManager({ onSendToSchedule }) {
           className="input mt-10"
           placeholder="메모 제목, 내용, #태그 검색..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            if (voiceQueryResult) setVoiceQueryResult(null);
+            setSearch(e.target.value);
+          }}
         />
 
         <div className="chip-row mt-8">
@@ -178,8 +514,11 @@ export default function MemoManager({ onSendToSchedule }) {
             <button
               key={cat}
               type="button"
-              className={`chip ${activeCategory === cat ? 'active' : ''}`}
-              onClick={() => setActiveCategory(cat)}
+              className={`chip ${!voiceQueryResult && activeCategory === cat ? 'active' : ''}`}
+              onClick={() => {
+                setVoiceQueryResult(null);
+                setActiveCategory(cat);
+              }}
             >
               {cat}
             </button>
@@ -308,7 +647,11 @@ export default function MemoManager({ onSendToSchedule }) {
 
       {filteredMemos.length === 0 ? (
         <section className="card">
-          <p className="empty-text">표시할 메모가 없습니다. "+ 새 메모" 버튼을 눌러 작성해 보세요.</p>
+          <p className="empty-text">
+            {voiceQueryResult
+              ? '음성 조회 조건에 맞는 메모가 없습니다. "전체 메모 보기"를 눌러 돌아가세요.'
+              : '표시할 메모가 없습니다. "🎙️ 말로 등록" 또는 "+ 직접 작성"으로 메모를 추가해 보세요.'}
+          </p>
         </section>
       ) : (
         <div className="memo-grid">
@@ -332,6 +675,16 @@ export default function MemoManager({ onSendToSchedule }) {
                     )}
                   </div>
                   <div className="item-actions">
+                    {ttsSupported && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => handleReadMemoCard(m)}
+                        title="음성으로 듣기"
+                      >
+                        🔊
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="icon-btn"

@@ -28,7 +28,7 @@ export default function HomeScreen({ onSelectModule }) {
       id: 'memo',
       icon: '🗒️',
       title: '메모관리',
-      desc: '메모 작성 · 분류 · 체크리스트 관리',
+      desc: '말로 등록 · 말로 조회 · 메모 및 체크리스트 관리',
       badge: `등록된 메모 ${memos.length}건`,
       accent: 'amber',
     },

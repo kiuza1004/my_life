@@ -2,12 +2,22 @@
 // 새 버전 배포 시 package.json version, public/sw.js CACHE_NAME과 함께 갱신합니다.
 
 export const APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.0';
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0';
 
 export const BUILD_TIME =
   typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 
 export const VERSION_HISTORY = [
+  {
+    version: '1.2.0',
+    date: '2026-12-23',
+    summary: '메모관리 말로 등록 및 말로 조회(음성 인식·음성 안내) 기능 추가',
+    changes: [
+      '메모관리 상단에 [말로 등록] / [말로 조회] 음성 버튼 추가 (무료 브라우저 Web Speech API)',
+      '카테고리·고정·제목/내용·태그 한국어 음성 자동 파싱 및 즉시 저장/수정 취소 지원',
+      '자연어 키워드·카테고리·고정 메모 음성 검색 및 결과 TTS 음성 읽어주기(카드별 듣기 포함)',
+    ],
+  },
   {
     version: '1.1.0',
     date: '2026-12-23',
