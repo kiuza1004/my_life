@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "my-life": {
+      "command": "node",
+      "args": [
+        "D:/AI_Antigravity/my_life/mcp-server/index.js"
+      ],
+      "env": {
+        "MY_LIFE_DATA_PATH": "D:/AI_Antigravity/my_life/data/my_life_data.json"
+      }
+    }
+  }
+}

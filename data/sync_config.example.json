@@ -1,0 +1,12 @@
+{
+  "gist": {
+    "enabled": false,
+    "token": "",
+    "gistId": "",
+    "filename": "my_life_data.json",
+    "autoPush": true
+  },
+  "server": {
+    "port": 3001
+  }
+}

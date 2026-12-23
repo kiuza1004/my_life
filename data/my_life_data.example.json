@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "exportedAt": "2026-12-23T00:00:00.000Z",
+  "updatedAt": "2026-12-23T00:00:00.000Z",
+  "schedules": [],
+  "anniversaries": [],
+  "memos": [],
+  "weights": [],
+  "weightGoal": {
+    "targetWeight": null,
+    "heightCm": null
+  },
+  "deletedIds": {},
+  "aiLogs": []
+}

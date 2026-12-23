@@ -1,0 +1,31 @@
+{
+  "name": "my-life-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "일정관리 · 메모관리 · 체중관리 + AI 에이전트 연동 PWA 웹앱",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "build:pages": "vite build --base=/my_life/",
+    "preview": "vite preview --host",
+    "server": "node server/index.js",
+    "start": "node server/index.js",
+    "mcp": "node mcp-server/index.js",
+    "ai-cli": "node scripts/ai-cli.js",
+    "test:verify": "node scripts/verify-system.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dayjs": "^1.11.13",
+    "express": "^4.21.2",
+    "korean-lunar-calendar": "^0.3.6",
+    "lucide-react": "^0.460.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "scheduleapp",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~6.1.2",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "dayjs": "^1.11.20",
+    "expo": "~54.0.33",
+    "expo-av": "~16.0.8",
+    "expo-constants": "~18.0.13",
+    "expo-device": "~8.0.10",
+    "expo-document-picker": "~14.0.8",
+    "expo-file-system": "~19.0.22",
+    "expo-notifications": "~0.32.16",
+    "expo-sharing": "~14.0.8",
+    "expo-status-bar": "~3.0.9",
+    "korean-lunar-calendar": "^0.3.6",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-safe-area-context": "^5.7.0",
+    "react-native-web": "^0.21.0"
+  },
+  "private": true
+}

@@ -1,0 +1,26 @@
+{
+  "name": "마이 라이프 — 일정·메모·체중·AI 관리",
+  "short_name": "마이 라이프",
+  "description": "기존 일정관리 JSON 호환 + 메모관리 + 체중관리 + AI 에이전트 연동 PWA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F0F4FA",
+  "theme_color": "#4A90D9",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
